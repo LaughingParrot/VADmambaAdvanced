@@ -1,0 +1,73 @@
+# Virtual environments
+.venv/
+env/
+venv/
+ENV/
+.python-version
+
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# PyTorch checkpoints / model weights
+*.pth
+*.pt
+*.bin
+*.onnx
+exp/
+experiment/
+experiments/
+modelzoo/
+*_submission/
+*submission*/
+
+# Datasets & Extracted Frames
+dataset/*
+!dataset/*.template
+!dataset/*.npy
+dataset_configs.json
+configs/dataset_configs.json
+
+# Archives & Compressed Files
+*.zip
+*.tar
+*.tar.gz
+*.tgz
+*.rar
+*.7z
+
+# Execution Logs, Slurm outputs & Telemetry
+*.out
+*.err
+*.log
+*.log.*
+log.txt
+training_log.txt
+*_log.txt
+logs/
+log/
+wandb/
+runs/
+testing/*.log
+
+# Cluster & Device-Specific Execution Scripts
+*.slurm
+run_live.sh
+ops/
+cluster/
+
+# Documents, reports & temporary files
+reports/
+*.pdf
+.DS_Store
+Thumbs.db
+
+# Kaggle / Secrets & Staging (NEVER COMMIT SENSITIVE KEYS)
+kaggle.json
+.kaggle/
+
+# IDE & Editor files
+.vscode/
+.idea/
+*.swp

@@ -1,0 +1,18 @@
+﻿[project]
+name = "vadmamba"
+version = "0.1.0"
+description = "VADMamba: Exploring State Space Models for Fast Video Anomaly Detection"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "einops",
+    "matplotlib",
+    "numpy",
+    "opencv-python",
+    "scikit-learn",
+    "scipy",
+    "timm",
+    "torch",
+    "torchvision",
+    "tqdm",
+]

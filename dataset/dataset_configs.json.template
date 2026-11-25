@@ -1,0 +1,62 @@
+{
+  "base": {
+    "h": 256,
+    "w": 256,
+    "c": 3,
+    "t_length": 7,
+    "method": "pred",
+    "batch_size": 16,
+    "test_batch_size": 1,
+    "lr": 0.0002,
+    "epochs": 60,
+    "num_workers": 4,
+    "num_workers_test": 0,
+    "vram_cache": true,
+    "amp": true,
+    "seed": 2021,
+    "early_stop": false,
+    "patience": 10,
+    "exp_dir": "experiments",
+    "lambda_mse": 1.0,
+    "lambda_ssim": 0.1,
+    "lambda_gdl": 0.0,
+    "warmup_epochs": 1,
+    "use_cross_attn": false
+  },
+  "ped2": {
+    "inherit": "base",
+    "dataset_type": "ped2",
+    "dataset_path": "dataset/ped2",
+    "labels_path": "dataset/frame_labels_ped2.npy",
+    "exp_dir": "experiments",
+    "seed": 2020,
+    "early_stop": false
+  },
+  "ped1": {
+    "inherit": "ped2",
+    "dataset_type": "ped1",
+    "dataset_path": "dataset/ped1",
+    "labels_path": "dataset/frame_labels_ped1.npy",
+    "exp_dir": "experiments",
+    "seed": 2020,
+    "early_stop": false
+  },
+  "avenue": {
+    "inherit": "base",
+    "dataset_type": "avenue",
+    "dataset_path": "dataset/avenue",
+    "labels_path": "dataset/frame_labels_avenue.npy",
+    "exp_dir": "experiments",
+    "seed": 2021,
+    "early_stop": false
+  },
+  "shanghaitech": {
+    "inherit": "base",
+    "dataset_type": "shanghaitech",
+    "dataset_path": "dataset/shanghaitech",
+    "labels_path": "dataset/frame_labels_shanghaitech.npy",
+    "exp_dir": "experiments",
+    "seed": 2023,
+    "early_stop": false
+  }
+}
