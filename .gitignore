@@ -23,9 +23,8 @@ modelzoo/
 *submission*/
 
 # Datasets & Extracted Frames
-dataset/*
-!dataset/*.template
-!dataset/*.npy
+# all data lives in the shared parent folder (branch "main"); never track it here
+dataset/
 dataset_configs.json
 configs/dataset_configs.json
 

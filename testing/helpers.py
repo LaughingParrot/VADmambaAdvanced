@@ -13,7 +13,7 @@ import numpy as np  # noqa: E402
 import torch  # noqa: E402
 from torch import nn  # noqa: E402
 
-TEMPLATE_PATH = os.path.join(PROJECT_ROOT, "dataset", "dataset_configs.json.template")
+TEMPLATE_PATH = os.path.join(PROJECT_ROOT, "configs", "dataset_configs.json.template")
 
 
 def make_videos(root: str, lengths: dict[str, int], size: int = 16, name_fmt: str = "frame_{}.jpg",

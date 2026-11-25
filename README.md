@@ -48,8 +48,13 @@ uv sync          # Python 3.14 virtual environment with PyTorch 2.15 + CUDA 13.2
 
 ## Data
 
-Profiles live in `dataset/dataset_configs.json`. That file is git-ignored; the tracked `.template` is
-used when it is missing. Frames are git-ignored.
+Profiles live in `configs/dataset_configs.json`. That file is git-ignored; the tracked `.template` is
+used when it is missing.
+
+No data is stored in this branch. The datasets, labels and archives live once in the parent folder
+(`VADmamba/dataset/`, branch `main`), shared by every worktree. The `dataset/...` paths below are
+read from the checkout when present, else from that shared folder (`tools/core/data_root.py`).
+Set `VAD_DATA_ROOT` to use another data folder, such as a cluster scratch disk.
 
 | Profile | Frames | Ground truth |
 | :-- | :-- | :-- |
