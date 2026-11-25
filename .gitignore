@@ -71,3 +71,7 @@ kaggle.json
 .vscode/
 .idea/
 *.swp
+
+# Partial browser downloads
+*.crdownload
+*.part

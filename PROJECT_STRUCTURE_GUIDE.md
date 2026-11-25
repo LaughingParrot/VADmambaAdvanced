@@ -15,6 +15,12 @@ VADmamba/
 │   ├── dataset_configs.json.template  # profiles with inheritance (base -> ped2 / avenue / ... / tvad -> tvad_smoke)
 │   ├── dataset_configs.json           # local copy (ignored); falls back to the template when absent
 │   ├── frame_labels_{ped1,ped2,avenue,shanghaitech}.npy   # global frame labels of the benchmarks
+│   ├── benchmark/                     # built by tools/data/prepare_benchmarks.py from the official archives
+│   │   └── {ped1,ped2,avenue,shanghaitech}/
+│   │       ├── training/frames/<video>/       testing/frames/<video>/
+│   │       ├── testing/frame_gt/<video>.npy   (UCSD .m lists, ShanghaiTech frame masks)
+│   │       ├── testing/pixel_gt/              (UCSD masks)
+│   │       └── PREPARED.json                  (counts + verification against the label files)
 │   ├── fall_detect/  frames/{train,test}/<video>/   fd_gt/Fall_gt/<video>.npy
 │   ├── harbour/      frames/{train,test}/<video>/   test_gt/<video>.npy
 │   ├── tvad/         frames/{train,test}/<video>/   gt_framelevel/<video>.npy
@@ -55,12 +61,13 @@ VADmamba/
 │
 ├── tools/
 │   ├── core/                        # paths, sorting, parsing, seeding, environment, memory, checks
+│   ├── data/prepare_benchmarks.py   # unpack + verify UCSD Ped1/Ped2, Avenue, ShanghaiTech archives
 │   ├── data/make_subset.py          # tiny smoke-test subsets with class-balanced test clips
 │   └── inspection/inspect_datasets.py  # frames vs labels report for any profile
 │
 ├── testing/                         # unittest suite; test_pipeline.py runs everything
 │   ├── test_config.py   test_data.py   test_metrics.py   test_numerical.py
-│   ├── test_model.py    test_tools.py  test_pipeline.py  helpers.py
+│   ├── test_model.py    test_tools.py  test_benchmarks.py  test_pipeline.py  helpers.py
 │
 ├── experiments/  (ignored)          # <exp_dir>/<dataset>/{models,logs,results}
 ├── reports/      (ignored)
@@ -162,7 +169,25 @@ scheduler settings, `drop_rate 0.1` before VQ, SSIM constants for a 255 data ran
 
 ---
 
-## 6. Running
+## 6. Benchmarks
+
+The official archives are unpacked with `tools/data/prepare_benchmarks.py`. It reads the archives
+directly, so the same command rebuilds the layout on the cluster:
+
+| Archive | Content | Unpacked as |
+| :-- | :-- | :-- |
+| `UCSD_Anomaly_Dataset.tar.gz` | Ped1 (34/36) and Ped2 (16/12) train/test clips of TIFF frames; `TestXXX_gt` BMP masks; `UCSDpedN.m` frame ground truth; macOS `._*` / `.DS_Store` | original TIFFs; masks in `pixel_gt/`; `.m` lists to `frame_gt/*.npy`; junk skipped |
+| `Avenue_Dataset.zip` | 16 training / 21 test AVI videos (640x360) + MATLAB volumes | frames decoded to JPEG (quality 95); volumes not needed |
+| `Shanghai_Tech.zip` | `splits/shanghaitech.tar.gz.aa..ag` (one tar.gz in 7 parts): 330 training AVIs, 107 test clips as JPEG frames, frame and pixel masks | parts streamed in order (no merged copy); training AVIs decoded; test frames copied; frame masks to `frame_gt/`; pixel masks (16 GB) only with `--pixel-masks` |
+
+Verification on the local archives:
+* every train/test video count matches the dataset descriptions;
+* the test-frame totals equal the label files (Ped1 7,200, Ped2 2,010, Avenue 15,324, ShanghaiTech 40,791);
+* the per-video ground truth from the `.m` lists and masks equals `dataset/frame_labels_<name>.npy`.
+
+---
+
+## 7. Running
 
 ```bash
 uv sync                                                   # creates .venv (Python 3.14, torch cu132)

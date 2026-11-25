@@ -36,20 +36,25 @@
     "gt_dir": null,
     "gt_mismatch": "error"
   },
+  "ped1": {
+    "inherit": "base",
+    "dataset_path": "dataset/benchmark/ped1",
+    "labels_path": "dataset/frame_labels_ped1.npy"
+  },
   "ped2": {
     "inherit": "base",
-    "dataset_path": "dataset/ped2",
+    "dataset_path": "dataset/benchmark/ped2",
     "labels_path": "dataset/frame_labels_ped2.npy"
   },
   "avenue": {
     "inherit": "base",
-    "dataset_path": "dataset/avenue",
+    "dataset_path": "dataset/benchmark/avenue",
     "labels_path": "dataset/frame_labels_avenue.npy",
     "depths": [2, 2, 2, 2]
   },
   "shanghaitech": {
     "inherit": "base",
-    "dataset_path": "dataset/shanghaitech",
+    "dataset_path": "dataset/benchmark/shanghaitech",
     "labels_path": "dataset/frame_labels_shanghaitech.npy"
   },
   "fall_detect": {

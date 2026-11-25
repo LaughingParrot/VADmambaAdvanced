@@ -34,11 +34,13 @@ uv sync          # Python 3.14 virtual environment with PyTorch 2.15 + CUDA 13.2
   * Without it, a chunked PyTorch implementation of the same recurrence runs on any GPU or CPU.
     It fits a 4 GB GPU at 256x256, but it is far slower than the fused kernel: an RTX 3050 Laptop GPU
     takes about 4 s per FP training step at 256x256.
-* **FlowNet2-SD weights.** These are required for the FR stream. Place them at
-  `model/flownet2/FlowNet2-SD.pth`: a dictionary with `state_dict`, the format of NVIDIA's
-  `FlowNet2-SD_checkpoint.pth.tar`.
-  * The [NVIDIA flownet2-pytorch](https://github.com/NVIDIA/flownet2-pytorch) Google Drive link
-    currently returns 404, so get the file from another trusted copy.
+* **FlowNet2-SD weights.** These are required for the FR stream. Download `FlowNet2-SD.pth` and save it
+  as `model/flownet2/FlowNet2-SD.pth`: a dictionary with `state_dict`. Sources:
+  * [Google Drive](https://drive.google.com/open?id=1gwBdKeaJjJomU68x2dNl9Vdy9i9EKiaI), as linked by
+    [Anomaly_Prediction](https://github.com/feiyuhuahuo/Anomaly_Prediction), whose FlowNet2-SD code
+    VADMamba uses;
+  * a [Baidu mirror](https://pan.baidu.com/s/1dfxVX_QX1JUUc6y3f6IDYw) (code `v7qr`).
+  * NVIDIA's own link for `FlowNet2-SD_checkpoint.pth.tar` currently returns 404.
   * With `flownet_weights: null` a random FlowNet is used. That only exercises the pipeline.
 * **Pretrained VADMamba weights.** These are released on
   [Google Drive](https://drive.google.com/drive/folders/14GMpQkXNm4WQg5LlNY05eR5idzWspEUj?usp=sharing)
@@ -51,14 +53,25 @@ used when it is missing. Frames are git-ignored.
 
 | Profile | Frames | Ground truth |
 | :-- | :-- | :-- |
-| `ped2`, `avenue`, `shanghaitech` | `dataset/<name>/{training,testing}/frames/<video>/` | `dataset/frame_labels_<name>.npy` |
+| `ped1`, `ped2`, `avenue`, `shanghaitech` | `dataset/benchmark/<name>/{training,testing}/frames/<video>/` | `dataset/frame_labels_<name>.npy` |
 | `fall_detect` | `dataset/fall_detect/frames/{train,test}/<video>/` | `dataset/fall_detect/fd_gt/Fall_gt/<video>.npy` |
 | `harbour` | `dataset/harbour/frames/{train,test}/<video>/` | `dataset/harbour/test_gt/<video>.npy` |
 | `tvad` | `dataset/tvad/frames/{train,test}/<video>/` | `dataset/tvad/gt_framelevel/<video>.npy` |
 | `tvad_smoke` | tiny subset of `tvad` (`tools/data/make_subset.py`) | `dataset/tvad_smoke/gt/` |
 
+The benchmark downloads are not plain frame folders, so build `dataset/benchmark/` from the
+official archives with the preparation tool:
+* UCSD: TIFF frames, pixel masks, and MATLAB ground truth with macOS metadata files mixed in.
+* Avenue: AVI videos.
+* ShanghaiTech: a split `tar.gz` inside a zip, with training data as AVI videos.
+
+The tool decodes the videos and writes per-video labels. It checks every split against the dataset
+descriptions and `dataset/frame_labels_<name>.npy`, and records the result in `PREPARED.json`.
+
 ```bash
-uv run python -m tools.inspection.inspect_datasets fall_detect harbour tvad   # frames vs labels report
+uv run python -m tools.data.prepare_benchmarks --ucsd UCSD_Anomaly_Dataset.tar.gz \
+    --avenue Avenue_Dataset.zip --shanghaitech Shanghai_Tech.zip --out dataset/benchmark
+uv run python -m tools.inspection.inspect_datasets ped1 ped2 avenue shanghaitech fall_detect harbour tvad
 ```
 
 ## Training and evaluation
