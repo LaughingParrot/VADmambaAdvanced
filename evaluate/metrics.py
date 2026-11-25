@@ -93,11 +93,29 @@ def clip_level_fusion(
     return fused, chosen
 
 
+def mean_fusion(pred_scores: Sequence[np.ndarray], recon_scores: Sequence[np.ndarray]) -> list[np.ndarray]:
+    """Label-free fusion: the average of the two normalised, smoothed streams of every clip.
+
+    Eq. 9 (:func:`clip_level_fusion`) picks a stream per clip by that clip's AUC, which needs the
+    clip's test labels; this is the comparable fusion that does not.
+    """
+    return [(p + r) / 2 for p, r in zip(pred_scores, recon_scores, strict=True)]
+
+
+def macro_auc(scores: Sequence[np.ndarray], clip_labels: Sequence[np.ndarray]) -> float:
+    """Mean of per-clip AUCs over clips containing both classes (``macro`` AUC; normality scores)."""
+    values = [clip_auc(y, s) for s, y in zip(scores, clip_labels, strict=True)]
+    values = [v for v in values if not math.isnan(v)]
+    return float(np.mean(values)) if values else float("nan")
+
+
 __all__ = [
     "AUC",
     "clip_auc",
     "clip_level_fusion",
     "clip_scores",
+    "macro_auc",
+    "mean_fusion",
     "multi_future_frames_to_scores",
     "normalize_score_list_gel",
     "psnr",

@@ -13,7 +13,7 @@ from model.flow import consecutive_flows
 from preprocess.dataset import VideoClipDataset
 
 from .labels import load_clip_labels
-from .metrics import AUC, clip_level_fusion, clip_scores
+from .metrics import AUC, clip_level_fusion, clip_scores, macro_auc, mean_fusion
 
 
 @dataclass
@@ -23,6 +23,8 @@ class EvaluationResult:
     auc: float
     auc_pred: float | None = None
     auc_recon: float | None = None
+    auc_mean_fusion: float | None = None  # label-free fusion (the Eq. 9 fusion uses test labels)
+    auc_macro: float | None = None  # per-clip AUC averaged over clips, of the headline scores
     chosen: list[str] = field(default_factory=list)
     clip_names: list[str] = field(default_factory=list)
     pred_scores: list[np.ndarray] = field(default_factory=list)
@@ -38,7 +40,11 @@ class EvaluationResult:
             parts.append(f"AUC_RECON {self.auc_recon * 100:.2f}%")
         if self.chosen:
             n_pred, n_recon = self.chosen.count("P"), self.chosen.count("R")
-            parts.append(f"MIX AUC {self.auc * 100:.2f}% (clips P/R: {n_pred}/{n_recon})")
+            parts.append(f"MIX AUC {self.auc * 100:.2f}% (clips P/R: {n_pred}/{n_recon}; label-chosen)")
+        if self.auc_mean_fusion is not None:
+            parts.append(f"MEAN-FUSION AUC {self.auc_mean_fusion * 100:.2f}% (label-free)")
+        if self.auc_macro is not None:
+            parts.append(f"macro AUC {self.auc_macro * 100:.2f}%")
         return " | ".join(parts)
 
     def save(self, path: str) -> None:
@@ -48,6 +54,8 @@ class EvaluationResult:
             arrays["auc_pred"] = np.array(self.auc_pred)
         if self.auc_recon is not None:
             arrays["auc_recon"] = np.array(self.auc_recon)
+        if self.auc_mean_fusion is not None:
+            arrays["auc_mean_fusion"] = np.array(self.auc_mean_fusion)
         if self.chosen:
             arrays["chosen"] = np.array(self.chosen)
         for kind in ("pred_scores", "recon_scores", "fused_scores", "clip_labels"):
@@ -144,8 +152,12 @@ class Evaluator:
             result.fused_scores, result.chosen = clip_level_fusion(
                 result.pred_scores, result.recon_scores, self.clip_labels, self.cfg.dataset_type)
             result.auc = AUC(np.concatenate(result.fused_scores), truth)
+            result.auc_mean_fusion = AUC(np.concatenate(mean_fusion(result.pred_scores, result.recon_scores)),
+                                         truth)
+            result.auc_macro = macro_auc(result.fused_scores, self.clip_labels)
         else:
             result.auc = result.auc_pred if pred_psnr is not None else result.auc_recon
+            result.auc_macro = macro_auc(result.pred_scores or result.recon_scores, self.clip_labels)
         return result
 
 
