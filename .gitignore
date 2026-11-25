@@ -1,77 +1,10 @@
-# Virtual environments
-.venv/
-env/
-venv/
-ENV/
-.python-version
-
-# Python cache
-__pycache__/
-*.py[cod]
-*$py.class
-
-# PyTorch checkpoints / model weights
-*.pth
-*.pt
-*.bin
-*.onnx
-exp/
-experiment/
-experiments/
-modelzoo/
-*_submission/
-*submission*/
-
-# Datasets & Extracted Frames
-dataset/*
-!dataset/*.template
-!dataset/*.npy
-dataset_configs.json
-configs/dataset_configs.json
-
-# Archives & Compressed Files
-*.zip
-*.tar
-*.tar.gz
-*.tgz
-*.rar
-*.7z
-
-# Execution Logs, Slurm outputs & Telemetry
-*.out
-*.err
-*.log
-*.log.*
-log.txt
-training_log.txt
-*_log.txt
-logs/
-log/
-wandb/
-runs/
-testing/*.log
-
-# Cluster & Device-Specific Execution Scripts
-*.slurm
-run_live.sh
-ops/
-cluster/
-
-# Documents, reports & temporary files
-reports/
-*.pdf
-.DS_Store
-Thumbs.db
-
-# Kaggle / Secrets & Staging (NEVER COMMIT SENSITIVE KEYS)
-kaggle.json
-.kaggle/
-
-# IDE & Editor files
-.vscode/
-.idea/
-*.swp
-
-# Partial browser downloads
-*.crdownload
-*.part
+# Branch "main": the parent folder of all checkouts. It tracks only this file and README.md.
+# Everything else here is shared data or a worktree and must never be committed:
+#   dataset/                 frames, labels and prepared benchmarks (many GB)
+#   *.zip, *.tar.gz, ...     raw dataset archives
+#   paper.pdf                reference paper
+#   template/, extension/    worktrees of the code branches (tracked on their own branches)
+#   .git/                    the repository's git directory (ignored by git itself)
+/*
+!/.gitignore
+!/README.md
