@@ -19,3 +19,13 @@ If you use this work, please cite:
 	pages={1-6},
 }
 ```
+
+## Usage
+
+This repository is organised like the BiSP project; see [PROJECT_STRUCTURE_GUIDE.md](PROJECT_STRUCTURE_GUIDE.md) for the layout, configuration and data conventions.
+
+```bash
+python Train.py --dataset ped2
+python Evaluate.py --dataset ped2 --pred_ckpt <pred.pth> --recon_ckpt <recon.pth>
+python -m pytest
+```

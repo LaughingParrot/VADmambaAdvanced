@@ -66,9 +66,10 @@ class Gradient_Loss(nn.Module):
     def __init__(self, channels=1, alpha=1):
         super(Gradient_Loss, self).__init__()
         self.alpha = alpha
-        filter = torch.FloatTensor([[-1., 1.]]).cuda()
-        self.filter_x = filter.view(1, 1, 1, 2).repeat(1, channels, 1, 1)
-        self.filter_y = filter.view(1, 1, 2, 1).repeat(1, channels, 1, 1)
+        filter = torch.FloatTensor([[-1., 1.]])
+        # Buffers follow the module across devices (no hard-coded .cuda()).
+        self.register_buffer('filter_x', filter.view(1, 1, 1, 2).repeat(1, channels, 1, 1))
+        self.register_buffer('filter_y', filter.view(1, 1, 2, 1).repeat(1, channels, 1, 1))
 
     def forward(self, gen_frames, gt_frames):
         gen_frames_x = nn.functional.pad(gen_frames, (1, 0, 0, 0))
