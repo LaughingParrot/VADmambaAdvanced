@@ -1,0 +1,260 @@
+\documentclass[11pt]{article}
+\usepackage[letterpaper,margin=1.5in]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{natbib}
+\usepackage[hidelinks]{hyperref}
+\newtheorem{proposition}{Proposition}
+\newtheorem{lemma}[proposition]{Lemma}
+\newtheorem{remark}[proposition]{Remark}
+
+\newcommand{\sg}{\operatorname{sg}}
+\newcommand{\E}{\mathbb{E}}
+
+\title{TCG-Mamba: Temporal Selective Scans and Calibrated Scoring\\for Gray-to-RGB Video Anomaly Detection\\[4pt]
+\large Draft --- theory, design and pre-registered protocol; benchmark results not yet measured}
+\author{Rushil Dharwal}
+\date{\today}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Unsupervised video anomaly detection (VAD) with state space models has moved from RGB frame prediction with optical flow (VADMamba) to a single proxy task that predicts the next RGB frame from grayscale input (VADMamba++). We first give a unified account of why the design choices in this line of work help. Under a Gaussian score model, frame-level AUC is governed by three quantities: the shift of anomalous errors, the spread of normal errors, and the correlation between fused scores. Through this lens we analyse prediction versus reconstruction, optical flow, frame differences, skip-frame sampling, grayscale-to-RGB colourisation, appearance--motion decomposition, memory and vector-quantised bottlenecks, and patch-level scoring. The analysis exposes four concrete problems:
+(i)~VADMamba's clip-level fusion selects, per test video, the stream with the higher AUC on that video's labels;
+(ii)~the published grayscale results tune scoring hyperparameters on test data;
+(iii)~in the reference implementation, frames are mixed by a single linear patch embedding, so the selective scan never runs along time;
+(iv)~the vector quantiser passes codebook vectors to the decoder without a straight-through estimator.
+We propose TCG-Mamba, which keeps gray-to-RGB future prediction and adds five changes, each derived from a stated principle and checked by closed-form or Monte-Carlo calculation:
+a temporal selective-scan stem on stride-2 grayscale frames, with the stride set by a closed-form optimum;
+a straight-through, dead-code-reset vector quantiser sized by rate--distortion on normal data;
+location-whitened top-$k$ patch scoring;
+luminance/chroma score decomposition gated by a fusion-admissibility condition;
+and a label-free model-selection protocol that separately controls underfitting, overfitting and over-generalisation.
+The added stem costs about $0.34$~GFLOPs and $7.5$k parameters. Benchmark results on UCSD Ped2, CUHK Avenue and ShanghaiTech have not yet been measured; we specify the pre-registered protocol and falsification criteria under which they will be reported.
+\end{abstract}
+
+\section{Introduction}
+Unsupervised VAD learns only from normal video and flags frames whose proxy-task error is large \citep{liu2018ffp}.
+State space models with selective scans \citep{gu2023mamba,liu2024vmamba} brought linear-time global context to this task.
+VADMamba \citep{lyu2025vadmamba} combined a VQ-bottlenecked Mamba U-Net for frame prediction with an optical-flow reconstruction network. STNMamba \citep{li2024stnmamba} and M$^2$S$^2$L \citep{liu2025m2s2l} added dual appearance/motion encoders on frame differences. VADMamba++ \citep{lyu2026vadmambapp} removed the auxiliary flow entirely: it predicts the next RGB frame from grayscale frames, so that colour must be inferred from structure.
+
+Each of these papers motivates its modules empirically.
+This paper asks a different question: \emph{for each module, which term of the detection error does it change, and when must it stop helping?}
+Answering this yields both a critique of existing evaluation practice and a set of modifications with explicit, falsifiable predictions.
+
+\paragraph{Contributions.}
+\begin{enumerate}
+\item A unified score-separation analysis of proxy-task VAD (Section~\ref{sec:theory}), with propositions for fusion gain, fusion admissibility, local pooling and whitening, the optimal temporal stride, and chroma information closure.
+\item An audit of the Mamba-VAD line (Section~\ref{sec:audit}): label-dependent clip fusion, test-tuned scoring, time collapsed at the patch embedding, and a quantiser without gradient flow.
+\item TCG-Mamba (Section~\ref{sec:method}): a gray-to-RGB predictor with a temporal selective-scan stem, a corrected quantiser, calibrated label-free scoring, and a selection protocol that never touches test labels.
+\item Reproducible calculations supporting each design choice (Section~\ref{sec:calc}), including two negative results that changed the design.
+\end{enumerate}
+
+\section{Related work}
+\paragraph{Proxy tasks.}
+Reconstruction autoencoders \citep{gong2019memae} can copy their input and therefore reconstruct anomalies. Prediction \citep{liu2018ffp} removes the identity solution. Memory modules \citep{park2020mnad,gong2019memae} restrict the decoder to normal prototypes.
+\paragraph{Mamba for VAD.}
+VADMamba \citep{lyu2025vadmamba} introduced VQ-MaU with non-negative pre-activation blocks and a clip-level fusion of frame and flow scores.
+STNMamba \citep{li2024stnmamba} fuses an RGB encoder and an RGB-difference encoder at four levels with memory banks.
+M$^2$S$^2$L \citep{liu2025m2s2l} adds multi-granularity spatial and multi-window temporal encoders and decomposes features into appearance and motion decoders.
+VADMamba++ \citep{lyu2026vadmambapp} predicts RGB from grayscale with a Transformer--Mamba--CNN encoder and fuses pixel and latent (quantisation) errors.
+\paragraph{Motion cues and local scoring.}
+MA-PDM \citep{zhou2025mapdm} conditions a patch diffusion model on appearance and temporal differences. It reports that temporal differences outperform RAFT optical flow as a motion condition.
+BiSP \citep{lyu2024bisp} trains forward and backward predictors on stride-2 frames and scores with a multi-scale maximum-patch error.
+
+\section{A score-separation view of proxy-task VAD}\label{sec:theory}
+Let $s$ be an anomaly score (an error, or a negated PSNR), with mean and standard deviation $\mu_n,\sigma_n$ on normal frames and $\mu_a,\sigma_a$ on anomalous frames.
+If both are Gaussian,
+\begin{equation}\label{eq:auc}
+\mathrm{AUC}=\Pr(s_a>s_n)=\Phi\!\left(\frac{\mu_a-\mu_n}{\sqrt{\sigma_n^2+\sigma_a^2}}\right),
+\end{equation}
+and with $\sigma_a=\sigma_n$ we write $\mathrm{AUC}=\Phi(d/\sqrt2)$ with $d=(\mu_a-\mu_n)/\sigma_n$.
+For an L2 predictor trained on normal data, $\E[s\mid\text{normal}]$ is governed by the conditional entropy of normal futures. For an anomaly the expected error adds a KL term: the cross-entropy is $H(p_a,p_\theta)=H(p_a)+\mathrm{KL}(p_a\Vert p_\theta)$.
+Design choices therefore act through four levers:
+\textbf{L1}~raise $\mu_a$ (make anomalies unrepresentable);
+\textbf{L2}~lower $\sigma_n$ (remove nuisance from normal errors);
+\textbf{L3}~fuse decorrelated evidence;
+\textbf{L4}~avoid diluting local evidence.
+
+\begin{proposition}[Fusion gain]\label{prop:fusion}
+Let $(s_1,s_2)$ be jointly Gaussian with unit variances and correlation $\rho$ on both classes, and anomalous mean shifts $(d_1,d_2)$. The equal-weight sum $s_1+s_2$ has separation $(d_1+d_2)/\sqrt{2(1+\rho)}$. For $d_1=d_2=d$ this is $d\sqrt{2/(1+\rho)}$.
+\end{proposition}
+\begin{proof}
+The mean shift of the sum is $d_1+d_2$ and its variance is $2+2\rho$; substitute into \eqref{eq:auc}.
+\end{proof}
+
+\begin{proposition}[Fusion admissibility]\label{prop:admiss}
+Under the assumptions of Proposition~\ref{prop:fusion} with $d_1\ge d_2>0$, the equal-weight sum has higher AUC than $s_1$ alone if and only if
+\begin{equation}\label{eq:admiss}
+\frac{d_2}{d_1}>\sqrt{2(1+\rho)}-1 .
+\end{equation}
+\end{proposition}
+\begin{proof}
+$(d_1+d_2)/\sqrt{2(1+\rho)}>d_1 \iff d_2>d_1(\sqrt{2(1+\rho)}-1)$.
+\end{proof}
+\begin{remark}
+The Fisher-optimal weights $w\propto\Sigma^{-1}d$ require the anomalous shift $d$, which one-class training does not provide. Substituting the common default $d\propto\mathbf 1$ gives $w\propto\Sigma^{-1}\mathbf1$. When components are strongly correlated, these weights can take opposite signs and amplify misspecification. We therefore use equal weights on z-scored components and apply \eqref{eq:admiss} on a pseudo-anomaly validation set.
+\end{remark}
+
+\begin{proposition}[Pooling and whitening]\label{prop:pool}
+Let a frame have $P$ patch errors $e_p=\mu_p+\sigma_p\varepsilon_p$, with $\varepsilon_p$ i.i.d.\ standard normal, and let an anomaly add $\delta_p>0$ on an unknown set $\mathcal{A}$ with $|\mathcal{A}|=m$.
+(a)~Frame-mean pooling with $\sigma_p\equiv1$ and $\delta_p\equiv\delta$ has separation $\delta m/\sqrt P$, which vanishes as the anomaly area $m/P\to0$.
+(b)~For $m=1$ and an unknown location, the generalised likelihood-ratio statistic for a positive shift is $\max_p (e_p-\mu_p)/\sigma_p$.
+(c)~The maximum of $P$ standard normals concentrates near $\sqrt{2\ln P}$, so max pooling trades area dilution for a noise floor that grows only logarithmically in $P$. Top-$k$ pooling interpolates between (a) and (c).
+\end{proposition}
+\begin{proof}[Proof sketch]
+(a) The mean shifts by $\delta m/P$ and has standard deviation $1/\sqrt P$.
+(b) For location $p$ the log-likelihood ratio is monotone in $(e_p-\mu_p)/\sigma_p$; maximising over $p$ gives the GLRT.
+(c) This is a standard extreme-value result.
+\end{proof}
+
+\begin{proposition}[Optimal temporal stride]\label{prop:stride}
+Let image texture have autocorrelation $\rho_I(D)=\exp(-D^2/2\ell^2)$ and variance $\sigma^2$. The expected energy of a stride-$s$ frame difference for speed $v$ is $2\sigma^2(1-\rho_I(vs))$ plus a sensor-noise constant. The separation between speeds $v_a>v_n$ is $\Delta(s)=2\sigma^2[\rho_I(v_ns)-\rho_I(v_as)]$, which is maximised at
+\begin{equation}\label{eq:stride}
+s^*=\ell\sqrt{\frac{2\ln(v_a^2/v_n^2)}{v_a^2-v_n^2}} .
+\end{equation}
+\end{proposition}
+\begin{proof}
+Set $\mathrm{d}\Delta/\mathrm{d}s=0$: $v_n^2 e^{-v_n^2s^2/2\ell^2}=v_a^2e^{-v_a^2s^2/2\ell^2}$. Taking logarithms gives \eqref{eq:stride}.
+\end{proof}
+For $v_a=3v_n$ with $v_n=1$~px/frame, \eqref{eq:stride} gives $s^*=0.741\,\ell$: about $1.5$, $3.0$ and $4.4$ frames for $\ell=2,4,6$~px.
+
+\begin{proposition}[Chroma information closure]\label{prop:closure}
+Let the input be luminance only, $X=Y_{1:t}$, and let $f$ output chroma $\hat C=f(X)$ for frame $t{+}1$. For any $f$, $\E[(C-f(X))^2]\ge\E[\operatorname{Var}(C\mid X)]$. If $f$ attains the normal conditional mean $m(x)=\E_n[C\mid X=x]$, an object whose chroma is $c$ incurs expected error $(c-m(x))^2+\operatorname{Var}_a(C\mid x)$, whatever the capacity of $f$.
+\end{proposition}
+\begin{proof}
+This is the bias--variance decomposition of squared error around $m(x)$. Because $C$ is not a function of $X$, no skip connection can transport it.
+\end{proof}
+\noindent With RGB input the corresponding bound is zero: a sufficiently expressive U-Net with skips can approach the identity on chroma, and the anomaly's colour leaks to the output.
+On a grayscale dataset (UCSD Ped2) $C\equiv0$, so the proposition is vacuous and any gain from a gray-to-RGB target on Ped2 must have another cause.
+
+\begin{remark}[Linear temporal mixing]
+If $T$ frames are stacked as channels and embedded by one linear patch convolution, the first-layer response is $y=\sum_\tau W_\tau x_\tau$: a fixed linear, time-invariant temporal filter. Motion-energy detectors \citep{adelson1985motion} require quadratic combinations of quadrature filter outputs, so at full token resolution they are unavailable until later layers, by which point spatial merging has mixed small objects with background. A selective scan along time is multiplicative in its input, because $\Delta,B,C$ depend on $x$, and can represent such interactions in the first block.
+\end{remark}
+
+\section{Audit of the Mamba-VAD line}\label{sec:audit}
+\paragraph{Label-dependent fusion.} VADMamba's clip-level fusion ``selects the superior score between the frame scores and optical flow scores based on the AUC of each video clip'' \citep{lyu2025vadmamba}. Computing a clip's AUC requires its labels, and the public implementation does exactly this. In a synthetic replica (Section~\ref{sec:calc}), the selection inflates frame-level AUC by $3.3$ points over the better stream and by $0.8$ points over a label-free mean of the same streams.
+\paragraph{Test-tuned scoring.} VADMamba++ reports its main results with a top-$k$ latent pooling of $k{=}10$ chosen from a sensitivity sweep on the test sets. Its own ablations use $k{=}200$ and report the full model at 91.4 (Avenue) and 76.2 (ShanghaiTech), against 91.9 and 77.1 in its main table \citep{lyu2026vadmambapp}. M$^2$S$^2$L and MA-PDM set fusion weights per dataset without a stated validation split \citep{liu2025m2s2l,zhou2025mapdm}.
+\paragraph{Time is not scanned.} In the reference VADMamba code the $T$ input frames are concatenated along channels and embedded by a single $4{\times}4$ convolution. The VADMamba++ architecture embeds $T\times H\times W\times1$ input in one patch embedding as well. The selective scans therefore operate only over space.
+\paragraph{The quantiser has no straight-through path.} The reference quantiser returns the selected codebook vectors as the decoder input, $z=z_q$ rather than $z_e+\sg(z_q-z_e)$ \citep{oord2017vqvae}. The prediction loss therefore does not reach the deepest encoder stage, which learns only from the commitment term. Meanwhile three additive skip connections bypass the quantiser. Its capacity is $64\log_2 50\approx361$ bits per frame, whereas the skip paths carry $458{,}752$ floats per frame.
+\paragraph{Other inconsistencies.} M$^2$S$^2$L's separation loss, $-\cos(F_{app},F_{mot})+\lVert F_{app}F_{mot}^\top\rVert_F^2$, rewards similarity in its first term and orthogonality in its second. STNMamba's memory read-out $\tilde F=F_m+sF$ gives anomalous features a residual bypass around the prototypes.
+
+\section{Method: TCG-Mamba}\label{sec:method}
+\paragraph{Input and target.} The input is eight grayscale frames at stride $2$, $Y_{t-14},Y_{t-12},\dots,Y_t$, covering the same 15-frame span as VADMamba's $T{=}16$. The target is $\mathrm{RGB}_{t+1}$. The backbone is the VQ-MaU U-Net of \citet{lyu2025vadmamba}; the TMC encoder of \citet{lyu2026vadmambapp} is a drop-in alternative.
+
+\paragraph{P1: Gray-to-RGB with split scoring.} Losses follow VADMamba++: L2, gradient, perceptual colour and VQ. At scoring time prediction and target are converted to YCbCr to give error maps $E_Y$ and $E_C$. The chroma score is kept only if (a)~training chroma variance is non-negligible, which excludes Ped2 automatically, and (b)~\eqref{eq:admiss} holds on the pseudo-anomaly validation set.
+
+\paragraph{P2: Temporal selective-scan (TSS) stem.} Each frame is embedded by a shared $4{\times}4$ patch convolution ($1{\to}32$ channels). A causal selective scan with $d{=}32$ and state size $N{=}16$ runs along the 8 time steps of each of the $64{\times}64$ tokens, and its last output is projected to 64 channels. The 2-D encoder then proceeds unchanged. The stride follows Proposition~\ref{prop:stride}. The step size $\Delta$ is initialised so that the memory horizon $1/(\Delta|A|)$ exceeds 8 steps.
+
+\paragraph{P3: A quantiser that bottlenecks.} The quantiser uses the straight-through estimator $z=z_e+\sg(z_q-z_e)$. Codes unused for one epoch are reset to random encoder outputs. The codebook size $K$ is the smallest value in $\{16,32,50,64,128\}$ whose normal-validation error is within 2\% of the minimum (the rate--distortion elbow).
+
+\paragraph{P4: Calibrated local scoring.} For each error map on an $8{\times}8$ patch grid we compute location z-scores $z_p=(E_p-\mu_p)/\sigma_p$, using statistics from held-out normal training frames (per scene on ShanghaiTech). We pool the mean of the top-4 $z_p$, following Proposition~\ref{prop:pool}. The latent distance $\lVert z_e-z_q\rVert$ (top-$k$, $k$ chosen on pseudo-anomaly validation) is a further component. Each component is PSNR-transformed and z-scored on normal data, and the components are summed with equal weights. The standard per-video min--max normalisation and Gaussian smoothing are applied afterwards; a causal variant is also reported.
+
+\paragraph{P5: Label-free selection and the three failure modes.}
+\begin{itemize}
+\item \textbf{Normal validation.} The last 10\% of each training video (Ped2, Avenue), or 10\% of training videos per scene (ShanghaiTech).
+\item \textbf{Pseudo-anomalies}, used for selection only. Built on normal-validation clips: hue-shifted pasted patches (appearance), and targets replaced by frame $t{+}1{+}j$ with $j\in\{3,\dots,6\}$ or by a fast-translated patch (motion).
+\item \textbf{Underfitting} is diagnosed by high and plateaued normal-validation error.
+\item \textbf{Overfitting} is diagnosed by a widening gap between training and normal-validation error; it triggers early stopping with patience~5.
+\item \textbf{Over-generalisation} is diagnosed by falling pseudo-anomaly AUC while normal-validation error still falls; it triggers stopping or a smaller $K$.
+\item \textbf{Augmentation.} Clip-consistent photometric gain and bias on $Y$ are used. Flips and time reversal are not, since they break location statistics and direction semantics.
+\end{itemize}
+
+\section{Calculations}\label{sec:calc}
+All values come from \texttt{figs/theory\_sims.py} with a fixed seed and are written to \texttt{figs/theory\_results.json}. They are synthetic checks of the propositions, not benchmark results.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figs/theory_fusion_pooling.pdf}
+  \caption{\textbf{Fusion helps in proportion to decorrelation; top-$k$ pooling protects small anomalies.}
+  (a)~AUC of the sum of two equal-strength scores against their normal-data correlation. Lines are Proposition~\ref{prop:fusion}; circles are Monte Carlo with 20{,}000 samples per class.
+  (b)~Frame-level AUC against anomaly area for 64 patches and per-patch shift $\delta=1.5$, with 3{,}000 frames per class. The dashed line is the closed form of Proposition~\ref{prop:pool}(a).}
+  \label{fig:fusionpool}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figs/theory_leak_stride.pdf}
+  \caption{\textbf{Label-chosen fusion inflates AUC; the motion-separating stride has an interior optimum.}
+  (a)~Synthetic replica of clip-level fusion: 21 videos per trial, two complementary streams, per-video min--max normalisation and smoothing; mean over 200 trials, bars $\pm1$ s.d.
+  (b)~Proposition~\ref{prop:stride} for $v_n=1$, $v_a=3$~px/frame; dotted lines mark $s^*$. Circles are a Monte-Carlo check on random texture with $\ell=4$~px, shown at half the measured energy gap so that they share the curves' scale.}
+  \label{fig:leakstride}
+\end{figure}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{figs/theory_chroma.pdf}
+  \caption{\textbf{Colourising the predicted frame beats colourising the observed frame, and covariance-optimal weights fail.}
+  A 1-D gray-to-RGB toy model with subtle colour anomalies and motion anomalies, 4{,}000 frames per class. Chroma painted at the predicted object position also carries motion evidence. Equal z-weights are robust; $\Sigma^{-1}\mathbf1$ weights are not.}
+  \label{fig:chroma}
+\end{figure}
+
+\paragraph{Fusion (Fig.~\ref{fig:fusionpool}a).} For single-score AUC $0.80$, the fused AUC is $0.883$ at $\rho=0$, $0.835$ at $\rho=0.5$ and $0.800$ at $\rho=1$. Monte Carlo agrees to within $0.003$.
+\paragraph{Pooling (Fig.~\ref{fig:fusionpool}b).} At anomaly area $1/8$, frame-mean, max and top-4 pooling give $0.852$, $0.832$ and $0.895$. Under heteroscedastic noise (25\% of locations three times noisier, two anomalous patches), raw max gives $0.537$, raw mean $0.616$ and location-whitened max $0.867$.
+\paragraph{Label leakage (Fig.~\ref{fig:leakstride}a).} The two streams score $0.921$ and $0.922$. Label-free mean fusion scores $0.964$ and per-video label selection $0.972$.
+\paragraph{Stride (Fig.~\ref{fig:leakstride}b).} The Monte-Carlo energy gap at $\ell=4$ peaks at $s=3$, matching $s^*=2.96$.
+\paragraph{Chroma (Fig.~\ref{fig:chroma}).} Chroma-only AUC on motion anomalies is $0.736$ when colourising the predicted frame and $0.492$ when colourising the observed frame. Fused with luminance, the two give $0.779$ and $0.756$. Here $d_Y/d_C=0.59$ falls below the admissibility threshold $\sqrt{2(1+\rho)}-1=0.637$, and fusion is indeed slightly worse than chroma alone ($0.779$ versus $0.785$). The Gaussian prediction, $0.7788$, matches the simulated $0.7789$.
+\paragraph{Cost of P2.} Per token-step the stem costs about $6.4$k MACs: input projection 2{,}048, convolution 128, $x$-projection 1{,}088, $\Delta$-projection 64, scan 2{,}048 and output projection 1{,}024. Over $4{,}096$ tokens and 8 steps this is $210$M MACs, plus $25$M for embedding and projection, minus the $67$M of the removed stacked embedding. The net cost is about $+0.34$~GFLOPs and $\approx7.5$k parameters.
+
+\section{Pre-registered evaluation}\label{sec:eval}
+\paragraph{Datasets and metrics.} We evaluate on UCSD Ped2, CUHK Avenue and ShanghaiTech. We report micro and macro frame-level AUC, AUC with causal normalisation, FPS at batch size 1 including scoring, parameters and FLOPs.
+\paragraph{Seeds and significance.} Three seeds per configuration; differences are tested by a paired bootstrap over test videos.
+\paragraph{Baselines, retrained in one pipeline.}
+\begin{itemize}
+\item VADMamba frame prediction with RGB input.
+\item VADMamba frame prediction with gray-to-RGB.
+\item Gray-to-RGB plus the latent score.
+\item VADMamba hybrid with label-free mean fusion.
+\end{itemize}
+\paragraph{Ablations.} Add P1--P5 one at a time, and sweep $s\in\{1,2,3,4\}$.
+\paragraph{Falsification criteria.} The temporal stem fails if it gains less than $0.3$ AUC on both Avenue and ShanghaiTech. The stride prediction fails if AUC over $s$ does not peak in $[1.5,3]$. The quantiser fix fails if pseudo-anomaly AUC drops by $1$ point or more. The full model fails if it does not exceed the label-free VADMamba++ reference (91.4 Avenue, 76.2 ShanghaiTech) on either dataset.
+
+\begin{table}[t]
+\centering
+\caption{\textbf{Reference results and the targets for TCG-Mamba.} Frame-level AUC (\%) as reported by the cited papers; ``label-free'' marks whether scoring choices avoid test labels. TCG-Mamba rows will be filled from runs; no number is reported until it is measured.}
+\label{tab:main}
+\begin{tabular}{lcccc}
+\toprule
+Method & Ped2 & Avenue & SHT & Label-free \\
+\midrule
+VADMamba (frame only) \citep{lyu2025vadmamba} & 97.9 & 86.2 & 74.4 & yes \\
+VADMamba (hybrid) \citep{lyu2025vadmamba} & 98.5 & 91.5 & 77.0 & no \\
+VADMamba++ main table \citep{lyu2026vadmambapp} & 99.6 & 91.9 & 77.1 & no \\
+VADMamba++ at $k{=}200$ \citep{lyu2026vadmambapp} & 99.6 & 91.4 & 76.2 & closer \\
+\midrule
+TCG-Mamba (this work) & \multicolumn{3}{c}{not yet measured} & yes \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Limitations}
+\begin{itemize}
+\item The propositions assume Gaussian scores. In our chroma calculation the admissibility rule was conservative for mixtures of anomaly types (predicted $0.826$, simulated $0.891$).
+\item Location whitening assumes a fixed camera, and needs per-scene statistics on multi-scene data.
+\item Pseudo-anomalies may not match real anomalies, so they are used for selection only, never for training.
+\item The residual-luminance variant (an optional ablation) would miss static anomalies, which the chroma error must then catch.
+\item Throughput must be measured: FLOPs do not reflect the memory traffic of the scan.
+\end{itemize}
+
+\section{Conclusion}
+The modules of recent Mamba-based VAD methods can be read as moves on three quantities: the anomalous shift, the normal spread, and the correlation of fused evidence. Read this way, the analysis prescribes concrete changes for grayscale-input detectors and also flags evaluation practices that inflate reported AUC. TCG-Mamba implements these prescriptions at negligible parameter cost. Its benchmark evaluation is specified above and remains to be run.
+
+\begin{thebibliography}{20}
+\bibitem[Adelson and Bergen(1985)]{adelson1985motion} E.~H. Adelson and J.~R. Bergen. Spatiotemporal energy models for the perception of motion. \emph{Journal of the Optical Society of America A}, 2(2):284--299, 1985.
+\bibitem[Gong et al.(2019)]{gong2019memae} D.~Gong, L.~Liu, V.~Le, B.~Saha, M.~R. Mansour, S.~Venkatesh, and A.~van~den Hengel. Memorizing normality to detect anomaly: Memory-augmented deep autoencoder for unsupervised anomaly detection. In \emph{ICCV}, 2019.
+\bibitem[Gu and Dao(2023)]{gu2023mamba} A.~Gu and T.~Dao. Mamba: Linear-time sequence modeling with selective state spaces. arXiv:2312.00752, 2023.
+\bibitem[Li et al.(2024)]{li2024stnmamba} Z.~Li, M.~Zhao, X.~Yang, Y.~Liu, J.~Sheng, X.~Zeng, T.~Wang, K.~Wu, and Y.-G. Jiang. STNMamba: Mamba-based spatial-temporal normality learning for video anomaly detection. arXiv:2412.20084, 2024.
+\bibitem[Liu et al.(2018)]{liu2018ffp} W.~Liu, W.~Luo, D.~Lian, and S.~Gao. Future frame prediction for anomaly detection -- a new baseline. In \emph{CVPR}, 2018.
+\bibitem[Liu et al.(2024)]{liu2024vmamba} Y.~Liu, Y.~Tian, Y.~Zhao, H.~Yu, L.~Xie, Y.~Wang, Q.~Ye, J.~Jiao, and Y.~Liu. VMamba: Visual state space model. In \emph{NeurIPS}, 2024.
+\bibitem[Liu et al.(2025)]{liu2025m2s2l} Y.~Liu, B.~Chen, X.~Zhu, J.~Liu, P.~Sun, and W.~Zhou. M$^2$S$^2$L: Mamba-based multi-scale spatial-temporal learning for video anomaly detection. arXiv:2511.05564, 2025.
+\bibitem[Lyu et al.(2024)]{lyu2024bisp} J.~Lyu, M.~Zhao, J.~Hu, R.~Xi, X.~Huang, S.~Du, C.~Shi, and T.~Ma. Bidirectional skip-frame prediction for video anomaly detection with intra-domain disparity-driven attention. arXiv:2407.15424, 2024.
+\bibitem[Lyu et al.(2025)]{lyu2025vadmamba} J.~Lyu, M.~Zhao, J.~Hu, X.~Huang, Y.~Chen, and S.~Du. VADMamba: Exploring state space models for fast video anomaly detection. In \emph{ICME}, 2025. arXiv:2503.21169.
+\bibitem[Lyu et al.(2026)]{lyu2026vadmambapp} J.~Lyu, M.~Zhao, J.~Hu, Y.~Chen, S.~Du, and C.~Shi. VADMamba++: Efficient video anomaly detection via hybrid modeling in grayscale space. arXiv:2604.00360, 2026.
+\bibitem[van~den Oord et al.(2017)]{oord2017vqvae} A.~van~den Oord, O.~Vinyals, and K.~Kavukcuoglu. Neural discrete representation learning. In \emph{NeurIPS}, 2017.
+\bibitem[Park et al.(2020)]{park2020mnad} H.~Park, J.~Noh, and B.~Ham. Learning memory-guided normality for anomaly detection. In \emph{CVPR}, 2020.
+\bibitem[Zhou et al.(2025)]{zhou2025mapdm} H.~Zhou, J.~Cai, Y.~Ye, Y.~Feng, C.~Gao, J.~Yu, Z.~Song, and W.~Yang. Video anomaly detection with motion and appearance guided patch diffusion model. In \emph{AAAI}, 2025. arXiv:2412.09026.
+\end{thebibliography}
+
+\end{document}
