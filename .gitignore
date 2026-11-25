@@ -50,11 +50,7 @@ wandb/
 runs/
 testing/*.log
 
-# Cluster & Device-Specific Execution Scripts
-*.slurm
-run_live.sh
-ops/
-cluster/
+# Cluster scripts (cluster/) ARE tracked; only their outputs, which land in experiments/, are ignored
 
 # Documents, reports & temporary files
 reports/

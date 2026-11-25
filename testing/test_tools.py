@@ -46,8 +46,14 @@ class TestTools(unittest.TestCase):
             target = os.path.join(d, "a", "b")
             self.assertEqual(ensure_directory(target), target)
             self.assertTrue(os.path.isdir(target))
-        dirs = run_directories("experiments", "ped2")
-        self.assertEqual(dirs["models"], os.path.join("experiments", "ped2", "models"))
+        with tempfile.TemporaryDirectory() as d:
+            dirs = run_directories(d, "ped2", "base")
+            self.assertEqual(dirs["models"], os.path.join(d, "ped2", "base", "models"))
+            self.assertEqual(dirs["jobs"], os.path.join(d, "ped2", "base", "jobs"))
+            self.assertEqual(dirs["index"], os.path.join(d, "index.jsonl"))
+        self.assertTrue(os.path.isabs(run_directories("experiments", "ped2")["root"]))
+        with self.assertRaises(ValueError):
+            run_directories("experiments", "ped2", "../escape")
         self.assertEqual(stage_checkpoint("m", "pred", "best"), os.path.join("m", "pred_best.pth"))
         with self.assertRaises(ValueError):
             stage_checkpoint("m", "pred", "worst")

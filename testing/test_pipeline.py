@@ -18,6 +18,7 @@ import torch
 import Evaluate
 import Train
 from evaluate.evaluator import Evaluator
+from logger.task_log import merge_tasks, read_index
 from model.checkpoint import load_checkpoint_file
 from testing.helpers import (
     PROJECT_ROOT,
@@ -115,12 +116,19 @@ class TestEndToEnd(unittest.TestCase):
                 "num_workers": 0, "num_workers_test": 0, "flownet_weights": None,
             }
         })
-        cls.models = os.path.join(cls.exp, "synthetic", "models")
+        cls.run_dir = os.path.join(cls.exp, "synthetic", "default")
+        cls.models = os.path.join(cls.run_dir, "models")
         cls.best = Train.main(["--dataset_type", "synthetic", "--config", cls.config])
         cls.first_run = {f"{stage}_{kind}": load_checkpoint_file(os.path.join(cls.models, f"{stage}_{kind}.pth"))
                          for stage in ("pred", "recon") for kind in ("best", "last")}
-        with open(os.path.join(cls.exp, "synthetic", "logs", "train_log.txt"), encoding="utf-8") as f:
-            cls.first_log = f.read()
+        cls.first_log = cls.latest_log("train")
+
+    @classmethod
+    def latest_log(cls, task: str) -> str:
+        logs = os.path.join(cls.run_dir, "logs")
+        name = sorted(n for n in os.listdir(logs) if n.startswith(f"{task}_") and n.endswith(".log"))[-1]
+        with open(os.path.join(logs, name), encoding="utf-8") as f:
+            return f.read()
 
     @classmethod
     def tearDownClass(cls):
@@ -136,6 +144,9 @@ class TestEndToEnd(unittest.TestCase):
         self.assertIn("Training is finished", self.first_log)
         self.assertIn("Loaded best FP model", self.first_log)  # FR is trained with the best FP model
         self.assertIn("MIX AUC", self.first_log)  # and selected with the fused score
+        first = merge_tasks(read_index(os.path.join(self.exp, "index.jsonl")))[0]
+        self.assertEqual((first["task"], first["status"], first["run"]), ("train", "ok", "default"))
+        self.assertEqual(set(first["metrics"]), {"best_auc_pred", "best_auc_recon"})
 
     def test_evaluate_entry_point(self):
         result = Evaluate.main(["--dataset_type", "synthetic", "--config", self.config])
@@ -143,22 +154,26 @@ class TestEndToEnd(unittest.TestCase):
         self.assertIsNotNone(result.auc_recon)
         self.assertEqual(len(result.chosen), len(TEST_VIDEOS))
         self.assertAlmostEqual(result.auc, self.best["recon"], places=6)  # same weights, same score
-        results_dir = os.path.join(self.exp, "synthetic", "results")
+        results_dir = os.path.join(self.run_dir, "results")
         self.assertTrue(any(name.endswith(".npz") for name in os.listdir(results_dir)))
+        evals = [t for t in merge_tasks(read_index(os.path.join(self.exp, "index.jsonl"))) if t["task"] == "eval"]
+        self.assertEqual(evals[-1]["status"], "ok")
+        self.assertAlmostEqual(evals[-1]["metrics"]["auc"], result.auc, places=6)
 
     def test_resume_continues_training(self):
         Train.main(["--dataset_type", "synthetic", "--config", self.config, "--epochs", "2", "--resume", "true"])
         for stage in ("pred", "recon"):
             self.assertEqual(load_checkpoint_file(os.path.join(self.models, f"{stage}_last.pth"))["epoch"], 2)
-        with open(os.path.join(self.exp, "synthetic", "logs", "train_log.txt"), encoding="utf-8") as f:
-            self.assertIn("Resumed pred stage", f.read())
+        self.assertIn("Resumed pred stage", self.latest_log("train"))  # a new log file, not appended
+        logs = os.listdir(os.path.join(self.run_dir, "logs"))
+        self.assertGreaterEqual(sum(n.startswith("train_") and n.endswith(".log") for n in logs), 2)
 
     def test_recon_only_with_pretrained_prediction_model(self):
         other_exp = os.path.join(self.tmp.name, "exp_fr_only")
         best = Train.main(["--dataset_type", "synthetic", "--config", self.config, "--exp_dir", other_exp,
                            "--stages", "recon", "--pretrained_pred", os.path.join(self.models, "pred_best.pth")])
         self.assertEqual(set(best), {"recon"})
-        self.assertFalse(os.path.exists(os.path.join(other_exp, "synthetic", "models", "pred_last.pth")))
+        self.assertFalse(os.path.exists(os.path.join(other_exp, "synthetic", "default", "models", "pred_last.pth")))
 
     def test_stage_order_is_enforced(self):
         with self.assertRaises(ValueError):

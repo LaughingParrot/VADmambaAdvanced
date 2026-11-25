@@ -48,10 +48,37 @@ def list_videos(split_dir: str) -> list[str]:
     return [os.path.join(split_dir, n) for n in sorted(names, key=natural_sort_key)]
 
 
-def run_directories(exp_dir: str, dataset_type: str) -> dict[str, str]:
-    """Experiment layout: ``<exp_dir>/<dataset_type>/{models,logs,results}``."""
-    root = os.path.join(exp_dir, dataset_type)
-    return {name: os.path.join(root, name) for name in ("models", "logs", "results")}
+DEFAULT_RUN_NAME = "default"
+RUN_SUBDIRS = ("models", "logs", "results", "jobs")
+INDEX_NAME = "index.jsonl"
+
+
+def experiments_root(exp_dir: str) -> str:
+    """``exp_dir`` as an absolute path; a relative one is taken from the code checkout, not the cwd."""
+    from .data_root import CODE_ROOT
+
+    return exp_dir if os.path.isabs(exp_dir) else os.path.join(CODE_ROOT, exp_dir)
+
+
+def run_directories(exp_dir: str, dataset_type: str, run_name: str = DEFAULT_RUN_NAME) -> dict[str, str]:
+    """Layout of one run: everything it produces lives under one folder.
+
+    ``<exp_dir>/<dataset_type>/<run_name>/``
+      ``models/``   ``<stage>_{best,last}.pth``
+      ``logs/``     one ``<task>_<timestamp>[_job<id>].log`` per invocation, plus its config snapshot
+      ``results/``  per-clip scores of every evaluation
+      ``jobs/``     Slurm stdout/stderr of the jobs that ran this run (``cluster/submit.sh``)
+
+    ``root`` is the run folder and ``index`` the task index shared by every run (``<exp_dir>/index.jsonl``).
+    """
+    if not run_name or os.sep in run_name or "/" in run_name or run_name.startswith("."):
+        raise ValueError(f"run_name must be a plain folder name, got {run_name!r}")
+    base = experiments_root(exp_dir)
+    root = os.path.join(base, dataset_type, run_name)
+    dirs = {name: os.path.join(root, name) for name in RUN_SUBDIRS}
+    dirs["root"] = root
+    dirs["index"] = os.path.join(base, INDEX_NAME)
+    return dirs
 
 
 def stage_checkpoint(models_dir: str, stage: str, kind: str) -> str:
@@ -62,8 +89,12 @@ def stage_checkpoint(models_dir: str, stage: str, kind: str) -> str:
 
 
 __all__ = [
+    "DEFAULT_RUN_NAME",
     "FRAME_EXTENSIONS",
+    "INDEX_NAME",
+    "RUN_SUBDIRS",
     "ensure_directory",
+    "experiments_root",
     "list_frames",
     "list_videos",
     "resolve_split_folders",

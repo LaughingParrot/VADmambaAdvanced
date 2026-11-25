@@ -84,18 +84,23 @@ uv run python -m tools.inspection.inspect_datasets ped1 ped2 avenue shanghaitech
 ```bash
 uv run python Train.py --dataset_type ped2                       # FP then FR (paper settings)
 uv run python Train.py --dataset_type ped2 --stages pred         # FP only
-uv run python Train.py --dataset_type ped2 --stages recon --pretrained_pred experiments/ped2/models/pred_best.pth
+uv run python Train.py --dataset_type ped2 --stages recon --pretrained_pred experiments/ped2/default/models/pred_best.pth
 uv run python Train.py --dataset_type ped2 --resume true         # continue from <stage>_last.pth
 uv run python Train.py --dataset_type ped2 --amp true --vram_cache true
 
-uv run python Evaluate.py --dataset_type ped2                    # experiments/ped2/models/{pred,recon}_best.pth
+uv run python Evaluate.py --dataset_type ped2                    # experiments/ped2/default/models/{pred,recon}_best.pth
 uv run python Evaluate.py --dataset_type ped2 --pred_ckpt ped2_FP.pth --recon_ckpt ped2_FR.pth --allow_pickle true
 ```
 
-Outputs go to `experiments/<dataset>/`:
+Outputs go to the run folder `experiments/<dataset>/<run_name>/` (`--run_name`, default `default`):
 * `models/{pred,recon}_{best,last}.pth`
-* `logs/{train,eval}_log.txt`
+* `logs/<task>_<timestamp>[_job<id>].log`, one file per invocation, with the resolved config beside it
 * `results/scores_*.npz`, with per-clip scores and labels
+* `jobs/`, Slurm output when submitted with `cluster/submit.sh`
+
+Every invocation is also recorded in `experiments/index.jsonl`;
+`uv run python -m tools.reporting.collect_runs` lists them all. Cluster jobs: `cluster/README.md`.
+Kaggle upload of a run: `uv run --with kaggle python -m kaggle_sync.sync --dataset_type ped2 --once`.
 
 **Smoke test on tiny real data.** This uses 2 training and 3 test videos of 40 frames at 64x64, and takes
 about 2 minutes on an RTX 3050:

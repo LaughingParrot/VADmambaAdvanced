@@ -62,19 +62,25 @@ VADmamba/                          # parent folder, branch "main" (data only, ne
 │   ├── metrics.py                   # PSNR, Eq. 8 normalisation, Gaussian smoothing, AUC, clip-level fusion (Eq. 9)
 │   └── evaluator.py                 # Evaluator + EvaluationResult (per-clip scores, AUCs, .npz export)
 │
-├── logger/logger.py                 # DualLogger (tee stdout to file) + run header (host, versions, git state)
+├── logger/
+│   ├── logger.py                    # DualLogger (tee stdout to file) + run header (host, versions, git, Slurm job)
+│   └── task_log.py                  # TaskLog: one log file per invocation + config snapshot + task index entry
 │
 ├── tools/
 │   ├── core/                        # paths, sorting, parsing, seeding, environment, memory, checks
 │   ├── data/prepare_benchmarks.py   # unpack + verify UCSD Ped1/Ped2, Avenue, ShanghaiTech archives
 │   ├── data/make_subset.py          # tiny smoke-test subsets with class-balanced test clips
-│   └── inspection/inspect_datasets.py  # frames vs labels report for any profile
+│   ├── inspection/inspect_datasets.py  # frames vs labels report for any profile
+│   └── reporting/collect_runs.py    # table/CSV of every task of every run, from experiments/index.jsonl
+│
+├── cluster/                         # Slurm: submit.sh, monitor.sh, slurm/{train,eval}.slurm, remote/ (SSH)
+├── kaggle_sync/sync.py              # upload a run's best checkpoints + logs to a private Kaggle dataset
 │
 ├── testing/                         # unittest suite; test_pipeline.py runs everything
 │   ├── test_config.py   test_data.py   test_metrics.py   test_numerical.py
 │   ├── test_model.py    test_tools.py  test_benchmarks.py  test_pipeline.py  helpers.py
 │
-├── experiments/  (ignored)          # <exp_dir>/<dataset>/{models,logs,results}
+├── experiments/  (ignored)          # index.jsonl + <dataset>/<run_name>/{models,logs,results,jobs} (section 7)
 ├── reports/      (ignored)
 ├── Train.py                         # training CLI
 ├── Evaluate.py                      # evaluation CLI
@@ -209,3 +215,36 @@ uv run python -m tools.data.make_subset --source dataset/tvad --gt-subdir gt_fra
 uv run python Train.py --dataset_type tvad_smoke
 uv run python Evaluate.py --dataset_type tvad_smoke
 ```
+
+---
+
+## 7. Where outputs and logs go
+
+Every output of an experiment lives in its **run folder**, and every invocation of an entry point is a **task**
+recorded in one index. Relative `exp_dir` values are taken from the code checkout, not the current folder.
+
+```
+experiments/
+├── index.jsonl                         # one "start" and one "end" line per task, all datasets and runs
+└── <dataset>/<run_name>/               # --run_name, default "default"; one folder per experiment variant
+    ├── models/   {pred,recon}_{best,last}.pth
+    ├── logs/     <task>_<YYYYmmdd_HHMMSS>[_job<id>].log  + .config.json (resolved config of that task)
+    ├── results/  scores_<timestamp>.npz
+    └── jobs/     Slurm stdout/stderr (cluster/submit.sh)
+```
+
+| Rule | Why (what went wrong in the BiSP layout) |
+| :-- | :-- |
+| One log file per task invocation | BiSP appended every run and resume to one `log.txt`, mixing runs |
+| Slurm output inside the run's `jobs/` | BiSP wrote `train_bisp_<id>.out` loose in `experiments/`, unrelated to any run |
+| One checkpoint location (`<run>/models/`) | BiSP had both `experiments/<ds>/model.pth` and `experiments/models/<ds>/` |
+| Index line written at start *and* end | a job killed by Slurm still leaves a `running` entry pointing at its log and job id |
+| Exports, submissions, archives never at the repo root | BiSP kept `*_submission/` folders and 260 MB zips beside the code |
+| Cluster scripts tracked; credentials never in the repo | BiSP ignored `cluster/` and looked for `kaggle.json` inside the project |
+
+`uv run python -m tools.reporting.collect_runs [--dataset ped2] [--task eval] [--csv experiments/summary.csv]`
+prints every task with its status, commit, job id and metrics.
+
+**Cluster.** `bash cluster/submit.sh {train|eval} --dataset_type ped2 --run_name base [--follow]`; see
+`cluster/README.md`. **Kaggle.** `uv run --with kaggle python -m kaggle_sync.sync --dataset_type ped2
+--run_name base --once` (credentials from `~/.kaggle/kaggle.json` or `KAGGLE_USERNAME`/`KAGGLE_KEY` only).
