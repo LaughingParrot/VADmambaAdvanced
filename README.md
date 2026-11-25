@@ -106,6 +106,21 @@ uv run python Train.py --dataset_type tvad_smoke
 uv run python Evaluate.py --dataset_type tvad_smoke
 ```
 
+## TCG-Mamba extension (grey input)
+
+`TrainTCG.py` / `EvaluateTCG.py` train and score the grey-input extension: a temporal selective-scan
+stem on skip-sampled grey frames, a straight-through VQ bottleneck with per-region codebooks, crop
+training with absolute positions, a training-only backward head, and calibrated, label-free scoring
+(location-whitened top-k patches, moving regions, latent distance, equal-weight fusion with an
+admissibility gate). Model selection uses pseudo-anomalies built from held-out normal frames; test
+labels only produce the reported AUC. Every component has a config switch for ablations; see
+[PROJECT_STRUCTURE_GUIDE.md](PROJECT_STRUCTURE_GUIDE.md) section 8.
+
+```bash
+uv run python TrainTCG.py --dataset_type ped2 --report_test true
+uv run python EvaluateTCG.py --dataset_type ped2
+```
+
 ## Tests
 
 ```bash

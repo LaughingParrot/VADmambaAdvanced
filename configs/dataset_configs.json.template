@@ -34,17 +34,78 @@
     "allow_pickle": false,
     "labels_path": null,
     "gt_dir": null,
-    "gt_mismatch": "error"
+    "gt_mismatch": "error",
+    "tcg": {
+      "context": 16,
+      "input_mode": "grey",
+      "target_mode": "rgb",
+      "stem": "tss",
+      "stem_strides": [2],
+      "stem_use_diff": true,
+      "position_encoding": true,
+      "motion_vector_input": false,
+      "motion_vector_dir": null,
+      "vq_straight_through": true,
+      "vq_dead_code_reset": true,
+      "vq_regions": 2,
+      "codebook_size": 50,
+      "backward_weight": 0.5,
+      "perceptual_weight": 0.0,
+      "flow_teacher_weight": 0.0,
+      "object_weight": 1.0,
+      "object_boxes_dir": null,
+      "crop_size": 128,
+      "inference": "full",
+      "photometric_jitter": {"gain": [0.8, 1.2], "bias": [-0.05, 0.05]},
+      "pseudo_train_prob": 0.0,
+      "val_fraction": 0.1,
+      "val_mode": "tail",
+      "select_split": "half",
+      "scene_from_name": false,
+      "early_stop": true,
+      "patience": 5,
+      "scoring": {
+        "grid": 8,
+        "fine_grid": 32,
+        "topk": 4,
+        "topk_options": [1, 2, 4, 8],
+        "latent_k": 4,
+        "latent_k_options": [1, 4, 16, 64],
+        "use_frame": true,
+        "use_topk": true,
+        "use_regions": true,
+        "use_latent": true,
+        "use_joint": false,
+        "components": ["frame", "topk_y", "topk_c", "region_y", "region_c", "latent", "joint"],
+        "admissibility": true,
+        "region_quantile": 0.99,
+        "region_margin": 0.5,
+        "region_min_cells": 2,
+        "region_fallback_k": 16,
+        "min_std": 0.05,
+        "chroma_min_var": 1e-05,
+        "causal_alpha": 0.3,
+        "joint_epochs": 50
+      }
+    }
   },
   "ped1": {
     "inherit": "base",
     "dataset_path": "dataset/benchmark/ped1",
-    "labels_path": "dataset/frame_labels_ped1.npy"
+    "labels_path": "dataset/frame_labels_ped1.npy",
+    "tcg": {
+      "target_mode": "grey",
+      "val_mode": "videos"
+    }
   },
   "ped2": {
     "inherit": "base",
     "dataset_path": "dataset/benchmark/ped2",
-    "labels_path": "dataset/frame_labels_ped2.npy"
+    "labels_path": "dataset/frame_labels_ped2.npy",
+    "tcg": {
+      "target_mode": "grey",
+      "val_mode": "videos"
+    }
   },
   "avenue": {
     "inherit": "base",
@@ -55,7 +116,11 @@
   "shanghaitech": {
     "inherit": "base",
     "dataset_path": "dataset/benchmark/shanghaitech",
-    "labels_path": "dataset/frame_labels_shanghaitech.npy"
+    "labels_path": "dataset/frame_labels_shanghaitech.npy",
+    "tcg": {
+      "val_mode": "videos",
+      "scene_from_name": true
+    }
   },
   "fall_detect": {
     "inherit": "base",
@@ -82,6 +147,16 @@
     "w": 64,
     "epochs": 2,
     "num_workers": 0,
-    "flownet_weights": null
+    "flownet_weights": null,
+    "tcg": {
+      "crop_size": null,
+      "val_mode": "videos",
+      "val_fraction": 0.5,
+      "context": 8,
+      "scoring": {
+        "fine_grid": 16,
+        "latent_k_options": [1, 2, 4]
+      }
+    }
   }
 }
