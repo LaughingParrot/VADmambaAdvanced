@@ -40,8 +40,9 @@ BEST, LAST, CALIBRATION, HISTORY = "tcg_best.pth", "tcg_last.pth", "tcg_calibrat
 
 class TCGTrainer:
     def __init__(self, cfg, device, train_loader, calib_loader, select_loader, models_dir,
-                 test_loader=None, test_labels=None) -> None:
+                 test_loader=None, test_labels=None, ledger=None) -> None:
         self.cfg, self.device, self.t = cfg, device, cfg.tcg
+        self.ledger = ledger  # logger.feature_ledger.FeatureLedger, optional
         self.train_loader, self.calib_loader, self.select_loader = train_loader, calib_loader, select_loader
         self.test_loader, self.test_labels = test_loader, test_labels
         self.models_dir = models_dir
@@ -166,8 +167,13 @@ class TCGTrainer:
                         and rep["normal_val_mse"] < prev[-1]["val_mse"]:
                     print("  [Warning] pseudo-anomaly AUC fell while normal-validation error fell: "
                           "possible over-generalisation", flush=True)
+                if self.ledger is not None:
+                    self.ledger.log("eval", {k: v for k, v in record.items() if k not in ("admitted", "k")},
+                                    epoch=epoch + 1, admitted=list(cal.admitted), k=dict(cal.k))
                 if rep["fused_pseudo_auc"] > state["best_pseudo_auc"]:
                     state["best_pseudo_auc"] = rep["fused_pseudo_auc"]
+                    state["best_record"] = {k: v for k, v in record.items() if k not in ("admitted", "k")}
+                    state["best_selection"] = {"admitted": list(cal.admitted), "k": dict(cal.k)}
                     self._save(BEST, optimizer, scheduler, scaler, epoch + 1, state)
                     with open(os.path.join(self.models_dir, CALIBRATION), "w", encoding="utf-8") as f:
                         json.dump(cal.to_dict(), f)
@@ -190,6 +196,12 @@ class TCGTrainer:
                 print(f"Early stopping: normal-validation error did not improve for {self.t['patience']} "
                       f"evaluations (overfitting control)", flush=True)
                 break
+        if self.ledger is not None and state.get("best_record"):
+            best = state["best_record"]
+            self.ledger.log("train", {**best, "params_m": count_parameters(self.model) / 1e6,
+                                      "epochs_run": len(self.history)},
+                            epoch=best["epoch"], **state.get("best_selection", {}))
+            print(f"Logged the selected epoch ({best['epoch']}) to {self.ledger.path}", flush=True)
         return state
 
 

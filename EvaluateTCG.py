@@ -28,6 +28,7 @@ from evaluate.calibrated_scoring import Calibration  # noqa: E402
 from evaluate.labels import load_clip_labels  # noqa: E402
 from evaluate.tcg_evaluator import TCGRunner, make_loader  # noqa: E402
 from gpu_accelerator.device import describe_device, enable_hardware_acceleration, setup_device  # noqa: E402
+from logger.feature_ledger import FeatureLedger  # noqa: E402
 from logger.logger import setup_logger  # noqa: E402
 from model.checkpoint import load_checkpoint_file  # noqa: E402
 from model.tcg_mamba import build_tcg_model  # noqa: E402
@@ -91,6 +92,14 @@ def main(argv=None) -> dict:
         np.savez(out, summary=json.dumps({k: v for k, v in report.items() if k != "scores"}, default=float),
                  **{f"scores/{names[i]}": s for i, s in report["scores"].items()})
         print(f"Per-video scores saved to {out}", flush=True)
+        ledger = FeatureLedger(cfg, args.run_name)
+        ledger.log("test", {"test_micro": report["micro"], "test_macro": report["macro"],
+                            "test_causal": report["causal"], "fps": report["fps"],
+                            "component": report["components"]},
+                   epoch=ckpt["epoch"], admitted=list(calibration.admitted), checkpoint=ckpt_path)
+        print(ledger.describe("test"), flush=True)
+        print(f"Logged to {ledger.path}; per-feature summary: "
+              f"uv run python -m tools.inspection.feature_report --dataset_type {cfg.dataset_type}", flush=True)
         return report
     finally:
         logger.close()

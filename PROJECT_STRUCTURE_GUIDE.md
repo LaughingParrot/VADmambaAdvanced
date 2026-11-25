@@ -63,6 +63,7 @@ VADmamba/                          # parent folder, branch "main" (data only, ne
 │   └── evaluator.py                 # Evaluator + EvaluationResult (per-clip scores, AUCs, .npz export)
 │
 ├── logger/logger.py                 # DualLogger (tee stdout to file) + run header (host, versions, git state)
+├── logger/feature_ledger.py         # per-feature ledger: features read from the config, metrics per run, one-feature effects
 │
 ├── tools/
 │   ├── core/                        # paths, sorting, parsing, seeding, environment, memory, checks
@@ -285,3 +286,12 @@ uv run python TrainTCG.py --dataset_type avenue --report_test true
 uv run python TrainTCG.py --dataset_type avenue --run_name multistride --set "stem_strides=[1,2,4]"
 uv run python EvaluateTCG.py --dataset_type avenue              # experiments/avenue/tcg/models/tcg_best.pth + calibration
 ```
+
+## Feature ledger
+
+`TrainTCG.py` and `EvaluateTCG.py` append records to `experiments/<dataset>/feature_ledger.jsonl`. A run's features are
+read from its config (every result-relevant key, nested keys flattened), so new or renamed options are tracked without
+code changes. Seeds of identical feature sets are pooled; any two feature sets that differ in exactly one key give a
+measured effect of that key. Print the table with
+`uv run python -m tools.inspection.feature_report --dataset_type <name> [--kind train|test]`.
+Test AUC in the ledger is reporting only; it never drives a choice.

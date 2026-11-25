@@ -20,6 +20,7 @@ configure_cluster_threads(int(os.environ.get("SLURM_CPUS_PER_TASK", "8")))  # be
 
 from evaluate.tcg_evaluator import make_loader  # noqa: E402
 from gpu_accelerator.device import describe_device, enable_hardware_acceleration, setup_device  # noqa: E402
+from logger.feature_ledger import FeatureLedger  # noqa: E402
 from logger.logger import setup_logger  # noqa: E402
 from model.tcg_mamba import required_divisor  # noqa: E402
 from preprocess.config_loader import load_dataset_config  # noqa: E402
@@ -70,6 +71,8 @@ def main(argv=None):
         enable_hardware_acceleration(benchmark=True, tf32=bool(cfg.get("tf32", False)))
         print(f"Device: {describe_device(device)}")
         print(f"Config: {json.dumps(cfg.to_dict(), default=str)}", flush=True)
+        ledger = FeatureLedger(cfg, args.run_name)
+        print(ledger.describe("train"), flush=True)
         train_folder, test_folder = resolve_dataset_paths(cfg)
         data = build_tcg_datasets(cfg, train_folder, test_folder if args.report_test else None)
         print(f"Splits: {data['split']}", flush=True)
@@ -80,7 +83,7 @@ def main(argv=None):
         trainer = TCGTrainer(cfg, device, train_loader, make_loader(data["calib"], cfg, device=device),
                              make_loader(data["select"], cfg, device=device), dirs["models"],
                              make_loader(data["test"], cfg, device=device) if "test" in data else None,
-                             data.get("test_labels"))
+                             data.get("test_labels"), ledger=ledger)
         return trainer.fit()
     finally:
         logger.close()
