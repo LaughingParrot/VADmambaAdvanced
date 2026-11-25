@@ -1,7 +1,21 @@
-"""Data pipeline: configuration, path resolution and frame-sequence datasets."""
+"""Data pipeline: configuration, path resolution, clip datasets and the VRAM frame cache."""
 
-from preprocess.config_loader import DatasetConfig, load_dataset_config
-from preprocess.dataset import VideoClipDataset
-from preprocess.resolver import resolve_split_folders
+from .config_loader import DEFAULT_CONFIG_PATH, DatasetConfig, load_dataset_config, str2bool
+from .dataset import VideoClipDataset, index_videos, load_frame_uint8, to_unit_range
+from .resolver import resolve_dataset_paths, resolve_split_folders
+from .sharding import VRAMBatchLoader, VRAMShardedDataset
 
-__all__ = ["DatasetConfig", "VideoClipDataset", "load_dataset_config", "resolve_split_folders"]
+__all__ = [
+    "DEFAULT_CONFIG_PATH",
+    "DatasetConfig",
+    "VRAMBatchLoader",
+    "VRAMShardedDataset",
+    "VideoClipDataset",
+    "index_videos",
+    "load_dataset_config",
+    "load_frame_uint8",
+    "resolve_dataset_paths",
+    "resolve_split_folders",
+    "str2bool",
+    "to_unit_range",
+]

@@ -1,14 +1,9 @@
-"""Shared, dependency-light helpers used across the VADMamba packages."""
+"""VADMamba tools.
 
-from tools.device import configure_gpus, get_device
-from tools.paths import ensure_directory, list_frames, natural_key
-from tools.reproducibility import set_seed
+- ``tools.core``: shared utilities (paths, sorting, parsing, seeding, environment, memory, checks)
+- ``tools.data``: dataset preparation scripts (e.g. tiny smoke-test subsets)
+- ``tools.inspection``: dataset consistency reports
+"""
 
-__all__ = [
-    "configure_gpus",
-    "ensure_directory",
-    "get_device",
-    "list_frames",
-    "natural_key",
-    "set_seed",
-]
+from .core import *  # noqa: F401,F403
+from .core import __all__  # noqa: F401

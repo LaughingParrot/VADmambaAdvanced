@@ -1,16 +1,23 @@
-"""Dataset configuration loader with hierarchical (``inherit``) resolution."""
+"""Dataset configuration loader with hierarchical inheritance.
 
+Profiles in ``dataset/dataset_configs.json`` may name a parent with ``"inherit"``;
+values are merged root-first (nested dictionaries such as ``optimizer`` are merged
+key by key) and command-line overrides that are not ``None`` win last.
+"""
+
+import copy
 import json
 import os
 from types import SimpleNamespace
 from typing import Any
 
+from tools.core.parsing import str2bool
+
 DEFAULT_CONFIG_PATH = os.path.join("dataset", "dataset_configs.json")
-TEMPLATE_CONFIG_PATH = DEFAULT_CONFIG_PATH + ".template"
 
 
 class DatasetConfig(SimpleNamespace):
-    """Attribute- and dictionary-accessible configuration container."""
+    """Attribute- and dictionary-accessible configuration."""
 
     def __getitem__(self, item: str) -> Any:
         return getattr(self, item)
@@ -25,7 +32,26 @@ class DatasetConfig(SimpleNamespace):
         return getattr(self, key, default)
 
     def to_dict(self) -> dict[str, Any]:
-        return dict(vars(self))
+        return copy.deepcopy(vars(self))
+
+
+def _deep_merge(base: dict, update: dict) -> dict:
+    merged = dict(base)
+    for key, value in update.items():
+        if isinstance(value, dict) and isinstance(merged.get(key), dict):
+            merged[key] = _deep_merge(merged[key], value)
+        else:
+            merged[key] = copy.deepcopy(value)
+    return merged
+
+
+def _resolve_config_path(config_path: str) -> str:
+    if os.path.exists(config_path):
+        return config_path
+    template = config_path + ".template"
+    if os.path.exists(template):
+        return template
+    raise FileNotFoundError(f"Configuration file not found: {config_path} (nor {template})")
 
 
 def load_dataset_config(
@@ -33,38 +59,34 @@ def load_dataset_config(
     config_path: str = DEFAULT_CONFIG_PATH,
     cli_overrides: dict[str, Any] | None = None,
 ) -> DatasetConfig:
-    """Resolve the profile ``dataset_name`` through its ``inherit`` chain.
-
-    Falls back to the tracked ``.template`` when the local JSON does not exist.
-    ``cli_overrides`` entries that are not ``None`` take precedence over the JSON.
-    """
-    if not os.path.exists(config_path):
-        fallback = config_path + ".template"
-        if not os.path.exists(fallback):
-            raise FileNotFoundError(f"Configuration file not found: {config_path}")
-        config_path = fallback
-
+    """Resolve profile ``dataset_name`` (falls back to the tracked ``.template`` file)."""
+    config_path = _resolve_config_path(config_path)
     with open(config_path, encoding="utf-8") as f:
         all_configs = json.load(f)
-
     if dataset_name not in all_configs:
-        raise KeyError(f"Dataset '{dataset_name}' not in {config_path}. Available: {list(all_configs)}")
+        raise KeyError(f"Dataset '{dataset_name}' not defined in {config_path}. Available: {list(all_configs)}")
 
     chain: list[str] = []
     current: str | None = dataset_name
     while current:
         if current in chain:
-            raise ValueError(f"Cyclic inheritance detected at '{current}'")
+            raise ValueError(f"Cyclic inheritance detected in dataset configs at '{current}'")
+        if current not in all_configs:
+            raise KeyError(f"Profile '{chain[-1]}' inherits from unknown profile '{current}'")
         chain.append(current)
-        current = all_configs.get(current, {}).get("inherit")
+        current = all_configs[current].get("inherit")
 
     merged: dict[str, Any] = {}
     for name in reversed(chain):
-        profile = dict(all_configs.get(name, {}))
-        profile.pop("inherit", None)
-        merged.update(profile)
+        profile = {k: v for k, v in all_configs[name].items() if k != "inherit"}
+        merged = _deep_merge(merged, profile)
+    merged.setdefault("dataset_type", dataset_name)
 
     for key, value in (cli_overrides or {}).items():
         if value is not None:
-            merged[key] = value
+            merged[key] = _deep_merge(merged[key], value) if isinstance(value, dict) and isinstance(
+                merged.get(key), dict) else value
     return DatasetConfig(**merged)
+
+
+__all__ = ["DEFAULT_CONFIG_PATH", "DatasetConfig", "load_dataset_config", "str2bool"]

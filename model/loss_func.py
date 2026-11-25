@@ -1,87 +1,91 @@
-import numpy as np
+"""Training objectives of VADMamba (paper Eq. 2-7).
+
+* Frame prediction:   L_FP = L_p + L_vq + L_gd
+* Flow reconstruction: L_FR = L_r + L_vq + L_sim + 0.01 * L_md
+"""
+
 import torch
 from torch import nn
-import cv2
 
-def calculate_ssim(image1, image2, border=0):
-    '''calculate SSIM
-    the same outputs as MATLAB's
-    img1, img2: [0, 255]
-    '''
-    #img1 = img1.squeeze()
-    #img2 = img2.squeeze()
-    ssim_all = []
-    one = []
-    for i in range(image1.shape[0]):
-        if not image1[i].shape == image2[i].shape:
-            raise ValueError('Input images must have the same dimensions.')
-        h, w = 256, 256 # img1.shape[2:4]
-        img1 = np.transpose(image1[i, border:h-border, border:w-border], (1,2,0))
-        img2 = np.transpose(image2[i, border:h-border, border:w-border], (1,2,0))
+from gpu_accelerator.ops import ssim_tensor
 
-        if img1.ndim == 2:
-            return ssim(img1, img2)
-        elif img1.ndim == 3:
-            index_ndim = img1.shape[2]
-            ssims = []
-            # if img1.shape[2] == 3:
-            #     ssims = []
-            for j in range(index_ndim):
-                ssims.append(ssim(img1[:,:,j], img2[:,:,j]))
-
-            ssim_all.append(np.array(ssims).mean())
-    return torch.tensor(np.array(ssim_all).mean())
-
-def ssim(img1, img2):
-    C1 = (0.01 * 255)**2
-    C2 = (0.03 * 255)**2
-
-    img1 = img1.astype(np.float64)
-    img2 = img2.astype(np.float64)
-    kernel = cv2.getGaussianKernel(11, 1.5)
-    window = np.outer(kernel, kernel.transpose())
-
-    mu1 = cv2.filter2D(img1, -1, window)[5:-5, 5:-5]  # valid
-    mu2 = cv2.filter2D(img2, -1, window)[5:-5, 5:-5]
-    mu1_sq = mu1**2
-    mu2_sq = mu2**2
-    mu1_mu2 = mu1 * mu2
-    sigma1_sq = cv2.filter2D(img1**2, -1, window)[5:-5, 5:-5] - mu1_sq
-    sigma2_sq = cv2.filter2D(img2**2, -1, window)[5:-5, 5:-5] - mu2_sq
-    sigma12 = cv2.filter2D(img1 * img2, -1, window)[5:-5, 5:-5] - mu1_mu2
-
-    ssim_map = ((2 * mu1_mu2 + C1) * (2 * sigma12 + C2)) / ((mu1_sq + mu2_sq + C1) *
-                                                            (sigma1_sq + sigma2_sq + C2))
-    return ssim_map.mean()
-
-def Difference_loss(pred_diff, true_diff, epsilon=1e-3):
-
-    diff_pred = torch.norm(pred_diff, p=2, dim=(1, 2, 3))
-    diff_true = torch.norm(true_diff, p=2, dim=(1, 2, 3))
-    loss = torch.sqrt((diff_pred - diff_true) ** 2 + epsilon ** 2).mean()
-
-    return loss
 
 class Gradient_Loss(nn.Module):
-    def __init__(self, channels=1, alpha=1):
-        super(Gradient_Loss, self).__init__()
+    """Gradient difference loss map (Eq. 4): ``|grad_x(I) - grad_x(I_hat)|^a + |grad_y(I) - grad_y(I_hat)|^a``.
+
+    Returns the per-pixel map; average it to obtain the scalar loss.
+    """
+
+    def __init__(self, channels: int = 1, alpha: int = 1) -> None:
+        super().__init__()
         self.alpha = alpha
-        filter = torch.FloatTensor([[-1., 1.]])
-        # Buffers follow the module across devices (no hard-coded .cuda()).
-        self.register_buffer('filter_x', filter.view(1, 1, 1, 2).repeat(1, channels, 1, 1))
-        self.register_buffer('filter_y', filter.view(1, 1, 2, 1).repeat(1, channels, 1, 1))
+        kernel = torch.tensor([[-1.0, 1.0]])
+        self.register_buffer("filter_x", kernel.view(1, 1, 1, 2).repeat(1, channels, 1, 1))
+        self.register_buffer("filter_y", kernel.view(1, 1, 2, 1).repeat(1, channels, 1, 1))
 
-    def forward(self, gen_frames, gt_frames):
-        gen_frames_x = nn.functional.pad(gen_frames, (1, 0, 0, 0))
-        gen_frames_y = nn.functional.pad(gen_frames, (0, 0, 1, 0))
-        gt_frames_x = nn.functional.pad(gt_frames, (1, 0, 0, 0))
-        gt_frames_y = nn.functional.pad(gt_frames, (0, 0, 1, 0))
-        gen_dx = nn.functional.conv2d(gen_frames_x, self.filter_x)
-        gen_dy = nn.functional.conv2d(gen_frames_y, self.filter_y)
-        gt_dx = nn.functional.conv2d(gt_frames_x, self.filter_x)
-        gt_dy = nn.functional.conv2d(gt_frames_y, self.filter_y)
-
+    def forward(self, gen_frames: torch.Tensor, gt_frames: torch.Tensor) -> torch.Tensor:
+        pad = nn.functional.pad
+        conv = nn.functional.conv2d
+        filter_x = self.filter_x.to(gen_frames.dtype)
+        filter_y = self.filter_y.to(gen_frames.dtype)
+        gen_dx = conv(pad(gen_frames, (1, 0, 0, 0)), filter_x)
+        gen_dy = conv(pad(gen_frames, (0, 0, 1, 0)), filter_y)
+        gt_dx = conv(pad(gt_frames, (1, 0, 0, 0)), filter_x)
+        gt_dy = conv(pad(gt_frames, (0, 0, 1, 0)), filter_y)
         grad_diff_x = torch.abs(gt_dx - gen_dx)
         grad_diff_y = torch.abs(gt_dy - gen_dy)
-
         return grad_diff_x ** self.alpha + grad_diff_y ** self.alpha
+
+
+def Difference_loss(pred_diff: torch.Tensor, true_diff: torch.Tensor, epsilon: float = 1e-3) -> torch.Tensor:
+    """Motion difference loss (Eq. 7): ``mean_b sqrt((||M_hat_b||_2 - ||M_b||_2)^2 + eps^2)``."""
+    diff_pred = torch.norm(pred_diff, p=2, dim=(1, 2, 3))
+    diff_true = torch.norm(true_diff, p=2, dim=(1, 2, 3))
+    return torch.sqrt((diff_pred - diff_true) ** 2 + epsilon ** 2).mean()
+
+
+class FramePredictionLoss(nn.Module):
+    """``L_FP = L_p + L_vq + L_gd`` with mean-squared prediction error and mean gradient loss."""
+
+    def __init__(self, channels: int = 3) -> None:
+        super().__init__()
+        self.gradient = Gradient_Loss(channels)
+
+    def forward(self, prediction: torch.Tensor, target: torch.Tensor, vq_loss: torch.Tensor):
+        l_p = torch.mean((prediction - target) ** 2)
+        l_gd = torch.mean(self.gradient(prediction, target))
+        total = l_p + vq_loss + l_gd
+        return total, {"loss": total, "pred": l_p, "vq": vq_loss, "grad": l_gd}
+
+
+class FlowReconstructionLoss(nn.Module):
+    """``L_FR = L_r + L_vq + L_sim + w_md * L_md`` with ``L_sim = 1 - SSIM(O_t, O_hat_t)``.
+
+    ``M_t = O_t - O_{t-1}`` and ``M_hat_t = O_hat_t - O_{t-1}`` (Eq. 7). SSIM uses the
+    constants of the released implementation (data range 255).
+    """
+
+    def __init__(self, motion_weight: float = 0.01) -> None:
+        super().__init__()
+        self.motion_weight = motion_weight
+
+    def forward(self, restored: torch.Tensor, true_flow: torch.Tensor, prev_flow: torch.Tensor,
+                vq_loss: torch.Tensor):
+        l_r = torch.mean((restored - true_flow) ** 2)
+        l_sim = 1 - ssim_tensor(restored.float(), true_flow.float())
+        l_md = Difference_loss(restored - prev_flow, true_flow - prev_flow)
+        total = l_r + vq_loss + l_sim + self.motion_weight * l_md
+        return total, {"loss": total, "recon": l_r, "vq": vq_loss, "ssim": l_sim, "motion": l_md}
+
+
+GradientLoss = Gradient_Loss
+motion_difference_loss = Difference_loss
+
+__all__ = [
+    "Difference_loss",
+    "FlowReconstructionLoss",
+    "FramePredictionLoss",
+    "GradientLoss",
+    "Gradient_Loss",
+    "motion_difference_loss",
+]

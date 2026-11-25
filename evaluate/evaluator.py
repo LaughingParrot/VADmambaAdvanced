@@ -1,37 +1,63 @@
-"""Frame-level anomaly evaluation of the prediction and flow-reconstruction streams."""
+"""Frame-level evaluation of the frame-prediction (FP) and flow-reconstruction (FR) streams."""
+
+import time
+from contextlib import nullcontext
+from dataclasses import dataclass, field
 
 import numpy as np
 import torch
-import torch.nn as nn
-from sklearn import metrics
 from torch.utils import data
 
-from evaluate.labels import load_window_labels
-from evaluate.metrics import AUC, multi_future_frames_to_scores, normalize_score_list_gel, psnr
+from gpu_accelerator.ops import per_sample_mse, psnr_tensor
 from model.flow import consecutive_flows
 from preprocess.dataset import VideoClipDataset
 
+from .labels import load_clip_labels
+from .metrics import AUC, clip_level_fusion, clip_scores
 
-def _video_auc(labels: np.ndarray, scores: np.ndarray) -> float:
-    """ROC-AUC of one video (anomalies are the negative class, as in the frame-level protocol).
 
-    Returns NaN when the video contains a single class, where AUC is undefined.
-    """
-    y_true = 1 - labels
-    if len(np.unique(y_true)) < 2:
-        return float("nan")
-    fpr, tpr, _ = metrics.roc_curve(y_true, scores, pos_label=1)
-    return metrics.auc(fpr, tpr)
+@dataclass
+class EvaluationResult:
+    """AUCs (as fractions) plus the per-clip scores they were computed from."""
+
+    auc: float
+    auc_pred: float | None = None
+    auc_recon: float | None = None
+    chosen: list[str] = field(default_factory=list)
+    clip_names: list[str] = field(default_factory=list)
+    pred_scores: list[np.ndarray] = field(default_factory=list)
+    recon_scores: list[np.ndarray] = field(default_factory=list)
+    fused_scores: list[np.ndarray] = field(default_factory=list)
+    clip_labels: list[np.ndarray] = field(default_factory=list)
+
+    def summary(self) -> str:
+        parts = []
+        if self.auc_pred is not None:
+            parts.append(f"AUC_PRED {self.auc_pred * 100:.2f}%")
+        if self.auc_recon is not None:
+            parts.append(f"AUC_RECON {self.auc_recon * 100:.2f}%")
+        if self.chosen:
+            n_pred, n_recon = self.chosen.count("P"), self.chosen.count("R")
+            parts.append(f"MIX AUC {self.auc * 100:.2f}% (clips P/R: {n_pred}/{n_recon})")
+        return " | ".join(parts)
+
+    def save(self, path: str) -> None:
+        """Store per-clip scores and labels as ``.npz`` (one array per clip and stream)."""
+        arrays = {"auc": np.array(self.auc), "clip_names": np.array(self.clip_names)}
+        if self.auc_pred is not None:
+            arrays["auc_pred"] = np.array(self.auc_pred)
+        if self.auc_recon is not None:
+            arrays["auc_recon"] = np.array(self.auc_recon)
+        if self.chosen:
+            arrays["chosen"] = np.array(self.chosen)
+        for kind in ("pred_scores", "recon_scores", "fused_scores", "clip_labels"):
+            for name, values in zip(self.clip_names, getattr(self, kind), strict=False):  # [] if not scored
+                arrays[f"{kind}/{name}"] = values
+        np.savez(path, **arrays)
 
 
 class Evaluator:
-    """Score a test split with the prediction model, the flow-reconstruction model, or both.
-
-    * prediction only -> PSNR of the predicted next frame;
-    * reconstruction only -> PSNR of the reconstructed optical flow;
-    * both -> per video, keep the stream with the higher AUC (prediction when its AUC is
-      NaN, except on Avenue), as in the reference implementation.
-    """
+    """Scores the test split of a dataset with either stream or both (clip-level fusion)."""
 
     def __init__(self, test_folder: str, cfg, device: torch.device) -> None:
         self.cfg, self.device = cfg, device
@@ -41,76 +67,86 @@ class Evaluator:
             batch_size=cfg.test_batch_size,
             shuffle=False,
             num_workers=cfg.num_workers_test,
+            pin_memory=device.type == "cuda",
             drop_last=False,
         )
         self.windows = self.dataset.windows_per_video()
-        video_lengths = {n: v["length"] for n, v in self.dataset.videos.items()}
-        self.labels = load_window_labels(
-            video_lengths,
-            cfg.t_length,
-            getattr(cfg, "labels_path", None),
-            getattr(cfg, "gt_dir", None),
-            getattr(cfg, "gt_mismatch", "error"),
+        self.clip_labels = load_clip_labels(
+            self.dataset.video_lengths(), cfg.t_length, cfg.get("labels_path"), cfg.get("gt_dir"),
+            cfg.get("gt_mismatch", "error"),
         )
-        if len(self.labels) != len(self.dataset):
-            raise ValueError(f"{len(self.labels)} labels for {len(self.dataset)} evaluation windows")
+        for (name, count), labels in zip(self.windows.items(), self.clip_labels, strict=True):
+            if len(labels) != count:
+                raise ValueError(f"Clip '{name}': {len(labels)} labels for {count} evaluation windows")
+        self.use_amp = bool(cfg.get("amp", False)) and device.type == "cuda"
 
     @torch.no_grad()
-    def _window_errors(self, pred_model, recon_model, flow_net) -> tuple[list[float], list[float]]:
-        """Per-window MSE (in [0, 1] range) for the prediction and reconstruction streams."""
-        mse = nn.MSELoss(reduction="none")
+    def _psnr_per_window(self, pred_model, recon_model, flow_net) -> tuple[np.ndarray | None, np.ndarray | None]:
         t = self.cfg.t_length
-        pred_errors: list[float] = []
-        recon_errors: list[float] = []
-        for imgs in self.loader:
-            imgs = imgs.to(self.device)
+        pred_buf, recon_buf = [], []
+        autocast = torch.autocast("cuda", dtype=torch.float16) if self.use_amp else nullcontext()
+        start, total = time.time(), len(self.loader)
+        log_every = max(1, total // 5)
+        for k, imgs in enumerate(self.loader):
+            imgs = imgs.to(self.device, non_blocking=True)
             if pred_model is not None:
-                outputs, _ = pred_model(imgs[:, : 3 * t])
-                target = imgs[:, 3 * t :]
-                pred_errors.append(torch.mean(mse((outputs + 1) / 2, (target + 1) / 2)).item())
+                with autocast:
+                    outputs, _ = pred_model(imgs[:, :3 * t])
+                target = imgs[:, 3 * t:3 * (t + 1)]
+                pred_buf.append(psnr_tensor(per_sample_mse((outputs.float() + 1) / 2, (target + 1) / 2)))
             if recon_model is not None:
                 _, true_flow = consecutive_flows(flow_net, imgs, t)
-                restored, _ = recon_model(true_flow)
-                recon_errors.append(torch.mean(mse((restored + 1) / 2, (true_flow + 1) / 2)).item())
-        return pred_errors, recon_errors
+                with autocast:
+                    restored, _ = recon_model(true_flow)
+                recon_buf.append(psnr_tensor(per_sample_mse((restored.float() + 1) / 2, (true_flow + 1) / 2)))
+            if (k + 1) % log_every == 0 or k + 1 == total:
+                rate = (k + 1) * self.loader.batch_size / (time.time() - start)
+                print(f"    [Eval] batch {k + 1}/{total} ({rate:.1f} clips/s)", flush=True)
+        def to_numpy(buf):  # one device-to-host transfer per stream
+            return torch.cat(buf).double().cpu().numpy() if buf else None
 
-    def _per_video_scores(self, errors: list[float]) -> list[np.ndarray]:
-        scores, start = [], 0
+        return to_numpy(pred_buf), to_numpy(recon_buf)
+
+    def _split(self, values: np.ndarray) -> list[np.ndarray]:
+        out, start = [], 0
         for count in self.windows.values():
-            video_psnr = [psnr(e) for e in errors[start : start + count]]
-            scores.append(multi_future_frames_to_scores(np.array(normalize_score_list_gel(video_psnr))))
+            out.append(clip_scores(values[start:start + count]))
             start += count
-        return scores
+        return out
 
-    def evaluate(self, pred_model=None, recon_model=None, flow_net=None) -> dict[str, float]:
-        """Return AUCs: ``auc`` (headline), plus ``auc_pred`` / ``auc_recon`` when both streams run."""
+    def evaluate(self, pred_model=None, recon_model=None, flow_net=None) -> EvaluationResult:
+        """AUC of the given stream(s); with both streams the headline AUC is the fused one."""
         if pred_model is None and recon_model is None:
             raise ValueError("Provide at least one of pred_model / recon_model")
         if recon_model is not None and flow_net is None:
             raise ValueError("recon_model requires flow_net")
-        for m in (pred_model, recon_model, flow_net):
-            if m is not None:
-                m.eval()
 
-        pred_errors, recon_errors = self._window_errors(pred_model, recon_model, flow_net)
-        truth = np.expand_dims(1 - self.labels, 0)
+        models = [m for m in (pred_model, recon_model, flow_net) if m is not None]
+        was_training = [m.training for m in models]
+        for m in models:
+            m.eval()
+        try:
+            pred_psnr, recon_psnr = self._psnr_per_window(pred_model, recon_model, flow_net)
+        finally:
+            for m, mode in zip(models, was_training, strict=True):
+                m.train(mode)
 
-        if recon_model is None:
-            return {"auc": AUC(np.concatenate(self._per_video_scores(pred_errors)), truth)}
-        if pred_model is None:
-            return {"auc": AUC(np.concatenate(self._per_video_scores(recon_errors)), truth)}
+        labels = np.concatenate(self.clip_labels)
+        truth = np.expand_dims(1 - labels, 0)
+        result = EvaluationResult(auc=float("nan"), clip_names=list(self.windows), clip_labels=self.clip_labels)
+        if pred_psnr is not None:
+            result.pred_scores = self._split(pred_psnr)
+            result.auc_pred = AUC(np.concatenate(result.pred_scores), truth)
+        if recon_psnr is not None:
+            result.recon_scores = self._split(recon_psnr)
+            result.auc_recon = AUC(np.concatenate(result.recon_scores), truth)
+        if pred_psnr is not None and recon_psnr is not None:
+            result.fused_scores, result.chosen = clip_level_fusion(
+                result.pred_scores, result.recon_scores, self.clip_labels, self.cfg.dataset_type)
+            result.auc = AUC(np.concatenate(result.fused_scores), truth)
+        else:
+            result.auc = result.auc_pred if pred_psnr is not None else result.auc_recon
+        return result
 
-        pred_scores = self._per_video_scores(pred_errors)
-        recon_scores = self._per_video_scores(recon_errors)
-        mixed, start = [], 0
-        for p, r, count in zip(pred_scores, recon_scores, self.windows.values()):
-            video_labels = self.labels[start : start + count]
-            acc_p, acc_r = _video_auc(video_labels, p), _video_auc(video_labels, r)
-            keep_pred = acc_p >= acc_r or (np.isnan(acc_p) and self.cfg.dataset_type != "avenue")
-            mixed.append(p if keep_pred else r)
-            start += count
-        return {
-            "auc": AUC(np.concatenate(mixed), truth),
-            "auc_pred": AUC(np.concatenate(pred_scores), truth),
-            "auc_recon": AUC(np.concatenate(recon_scores), truth),
-        }
+
+__all__ = ["EvaluationResult", "Evaluator"]
