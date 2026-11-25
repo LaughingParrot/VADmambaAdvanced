@@ -1,8 +1,10 @@
 """Dataset configuration loader with hierarchical inheritance.
 
-Profiles in ``dataset/dataset_configs.json`` may name a parent with ``"inherit"``;
+Profiles in ``configs/dataset_configs.json`` may name a parent with ``"inherit"``;
 values are merged root-first (nested dictionaries such as ``optimizer`` are merged
-key by key) and command-line overrides that are not ``None`` win last.
+key by key) and command-line overrides that are not ``None`` win last. Relative data paths
+(``dataset_path``, ``labels_path``, ``gt_dir``) are then resolved against the shared data
+folder of the repository (see ``tools.core.data_root``).
 """
 
 import copy
@@ -11,9 +13,10 @@ import os
 from types import SimpleNamespace
 from typing import Any
 
+from tools.core.data_root import CODE_ROOT, DATA_PATH_KEYS, resolve_data_path
 from tools.core.parsing import str2bool
 
-DEFAULT_CONFIG_PATH = os.path.join("dataset", "dataset_configs.json")
+DEFAULT_CONFIG_PATH = os.path.join(CODE_ROOT, "configs", "dataset_configs.json")
 
 
 class DatasetConfig(SimpleNamespace):
@@ -86,6 +89,9 @@ def load_dataset_config(
         if value is not None:
             merged[key] = _deep_merge(merged[key], value) if isinstance(value, dict) and isinstance(
                 merged.get(key), dict) else value
+    for key in DATA_PATH_KEYS:
+        if merged.get(key):
+            merged[key] = resolve_data_path(merged[key])
     return DatasetConfig(**merged)
 
 

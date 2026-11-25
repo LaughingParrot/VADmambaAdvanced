@@ -1,6 +1,6 @@
 """Optimiser and learning-rate scheduler built from the config.
 
-Defaults (``dataset/dataset_configs.json.template``) reproduce the released settings:
+Defaults (``configs/dataset_configs.json.template``) reproduce the released settings:
 AdamW (lr 2e-4, betas (0.9, 0.999), eps 1e-8, weight decay 1e-2) with
 CosineAnnealingLR (T_max 30, eta_min 1e-5) stepped once per epoch.
 """

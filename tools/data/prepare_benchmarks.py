@@ -44,9 +44,10 @@ from concurrent.futures import Future, ThreadPoolExecutor
 import cv2
 import numpy as np
 
+from tools.core.data_root import data_output_path, data_root
 from tools.core.paths import list_frames, list_videos
 
-LABELS_DIR = "dataset"
+LABELS_DIR = os.path.join(data_root(), "dataset")  # shared data folder
 EXPECTED_VIDEOS = {  # (training, testing) videos per the dataset descriptions
     "ped1": (34, 36),
     "ped2": (16, 12),
@@ -324,6 +325,7 @@ def main(argv=None) -> None:
     ap.add_argument("--overwrite", action="store_true", help="rebuild benchmarks that already exist")
     ap.add_argument("--verify-only", nargs="*", default=None, help="only verify these prepared benchmarks")
     args = ap.parse_args(argv)
+    args.out = data_output_path(args.out)  # relative -> the shared data folder
     os.makedirs(args.out, exist_ok=True)
 
     prepared = list(args.verify_only or [])

@@ -9,11 +9,16 @@ the same parameters, outputs and gradients as the release (see section 5).
 
 ## 1. Directory hierarchy
 
+Data is not part of this branch. It lives once in the parent folder (branch `main`), next to the
+worktrees, and `tools/core/data_root.py` finds it (override with `VAD_DATA_ROOT`):
+
 ```text
-VADmamba/
-├── dataset/                         # [DATA + CONFIG] frames are git-ignored; labels and template are tracked
+VADmamba/                          # parent folder, branch "main" (data only, never code)
+├── template/  extension/           # worktrees of the code branches (this tree is one of them)
+├── configs/  (inside each worktree)
 │   ├── dataset_configs.json.template  # profiles with inheritance (base -> ped2 / avenue / ... / tvad -> tvad_smoke)
-│   ├── dataset_configs.json           # local copy (ignored); falls back to the template when absent
+│   └── dataset_configs.json           # local copy (ignored); falls back to the template when absent
+├── dataset/                         # [SHARED DATA] in the parent folder, never tracked
 │   ├── frame_labels_{ped1,ped2,avenue,shanghaitech}.npy   # global frame labels of the benchmarks
 │   ├── benchmark/                     # built by tools/data/prepare_benchmarks.py from the official archives
 │   │   └── {ped1,ped2,avenue,shanghaitech}/
@@ -83,7 +88,7 @@ VADmamba/
 
 ---
 
-## 2. Configuration (`dataset/dataset_configs.json`)
+## 2. Configuration (`configs/dataset_configs.json`)
 
 Profiles name a parent with `"inherit"`. Values are merged from the root down; nested dictionaries such
 as `optimizer` are merged key by key, and command-line flags override last (`None` means "not given").

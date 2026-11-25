@@ -15,6 +15,7 @@ from evaluate.labels import load_clip_labels, load_window_labels
 from preprocess.dataset import VideoClipDataset, load_frame_uint8
 from preprocess.resolver import resolve_dataset_paths
 from preprocess.sharding import VRAMBatchLoader, VRAMShardedDataset
+from tools.core.data_root import resolve_data_path
 from testing.helpers import PROJECT_ROOT, make_videos, tiny_cfg
 from tools.core.paths import list_frames, resolve_split_folders
 from tools.core.sorting import natural_sort_key
@@ -169,7 +170,9 @@ class TestLabels(unittest.TestCase):
 
     def test_benchmark_label_files(self):
         for name, lengths in BENCHMARK_FRAMES.items():
-            path = os.path.join(PROJECT_ROOT, "dataset", f"frame_labels_{name}.npy")
+            path = resolve_data_path(os.path.join("dataset", f"frame_labels_{name}.npy"))
+            if not os.path.isfile(path):
+                self.skipTest(f"{path} is not in the shared data folder")
             labels = np.load(path).reshape(-1)
             self.assertEqual(labels.size, sum(lengths), name)
             self.assertTrue(set(np.unique(labels).tolist()) <= {0, 1}, name)
